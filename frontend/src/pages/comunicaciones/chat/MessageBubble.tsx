@@ -170,10 +170,18 @@ function MediaContent({ msg }: { msg: Message }) {
   return null;
 }
 
+function formatMessageTime(value: string | Date) {
+  const d = new Date(value);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return time;
+  const date = d.toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "numeric" });
+  return `${date} ${time}`;
+}
+
 function MessageTimestamp({ msg }: { msg: Message }) {
   return (
     <p className={`text-[10px] mt-1 flex items-center gap-1 ${msg.messageType === "template" ? "text-green-500" : msg.messageType === "note" ? "text-yellow-500" : msg.direction === "outbound" ? "text-white/60" : "text-muted-foreground"}`}>
-      {new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+      {formatMessageTime(msg.createdAt)}
       {msg.direction === "outbound" && msg.messageType !== "note" && (
         <span className="inline-flex">
           {msg.status === "sending" && <span className="animate-pulse">⏳</span>}
