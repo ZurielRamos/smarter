@@ -120,6 +120,28 @@ export class RecordsService {
     return saved;
   }
 
+  /**
+   * Busca contactos de un tenant por un identificador alternativo (email, teléfono o documento).
+   * Devuelve máximo 2 resultados para que el llamador detecte ambigüedad
+   * (email y documento no tienen índice único en BD; el teléfono sí).
+   */
+  async findByIdentifier(
+    tenantId: string,
+    field: 'email' | 'phone' | 'documentNumber',
+    value: string,
+    documentType?: string,
+  ): Promise<ClientRecord[]> {
+    const column = { email: 'email', phone: 'phone', documentNumber: 'document_number' }[field];
+    const qb = this.recordRepository
+      .createQueryBuilder('c')
+      .where('c.tenant_id = :tenantId', { tenantId })
+      .andWhere(`lower(TRIM(BOTH FROM c.${column})) = lower(TRIM(BOTH FROM :value))`, { value });
+    if (field === 'documentNumber' && documentType) {
+      qb.andWhere('lower(TRIM(BOTH FROM c.document_type)) = lower(TRIM(BOTH FROM :documentType))', { documentType });
+    }
+    return qb.take(2).getMany();
+  }
+
   async findOneById(id: string): Promise<ClientRecord | null> {
     return this.recordRepository.findOne({ where: { id } });
   }

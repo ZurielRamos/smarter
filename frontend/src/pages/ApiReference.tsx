@@ -305,6 +305,47 @@ const updated = await response.json();`,
 }`,
           },
           {
+            id: "update-contact-by-identifier",
+            method: "PUT",
+            label: "Actualizar contacto por campo único",
+            path: "/api/v1/{cuenta}/records",
+            description: "Actualiza un contacto identificándolo por email, teléfono o número de documento en lugar del ID. Envía exactamente uno de estos parámetros en la URL. El body es el mismo que en Actualizar contacto. Si ningún contacto coincide responde 404; si más de uno coincide (email y documento no son únicos) responde 409 y debes usar el ID.",
+            bodyDescription: "Envía únicamente los campos que deseas actualizar.",
+            params: [
+              { name: "email", type: "string", description: "Email del contacto (sin distinguir mayúsculas)" },
+              { name: "phone", type: "string", description: "Teléfono del contacto, tal como está guardado (ej: 573009876543)" },
+              { name: "documentNumber", type: "string", description: "Número de documento del contacto" },
+              { name: "documentType", type: "string", description: "Opcional. Tipo de documento (CC, CE, NIT...) para afinar la búsqueda con documentNumber" },
+            ],
+            body: `{
+  "city": "Medellín",
+  "tags": ["vip"]
+}`,
+            curl: `const response = await fetch(
+  "https://smarter.strategee.us/api/v1/supergiros/records?email=maria%40ejemplo.com",
+  {
+    method: "PUT",
+    headers: {
+      "x-api-token": "tu_token_de_api",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      city: "Medellín",
+      tags: ["vip"]
+    })
+  }
+);
+const updated = await response.json();`,
+            response: `{
+  "id": "f7e8d9c0-b1a2-3456-7890-abcdef123456",
+  "firstName": "María José",
+  "email": "maria@ejemplo.com",
+  "city": "Medellín",
+  "tags": ["vip"],
+  "updatedAt": "2026-08-04T16:00:00.000Z"
+}`,
+          },
+          {
             id: "delete-contact",
             method: "DELETE",
             label: "Eliminar contacto",

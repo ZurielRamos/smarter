@@ -11,6 +11,8 @@ import {
   Req,
   ForbiddenException,
   NotFoundException,
+  BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { ApiTokenGuard } from '../auth/api-token.guard';
 import { RecordsService } from './records.service';
@@ -19,6 +21,29 @@ import { Repository } from 'typeorm';
 import { Tenant } from '../tenants/tenant.entity';
 import { TenantRole, isAdminRole } from '../users/enums/tenant-role.enum';
 import type { AttributionInput } from '../conversions/conversions.service';
+
+type UpdateRecordBody = {
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+  countryCode?: string;
+  email?: string;
+  documentType?: string;
+  documentNumber?: string;
+  gender?: string;
+  birthDate?: string;
+  city?: string;
+  region?: string;
+  status?: string;
+  channelSource?: string;
+  source?: string;
+  score?: number;
+  optInWhatsapp?: boolean;
+  optInEmail?: boolean;
+  assignedTo?: string;
+  tags?: string[];
+  customData?: Record<string, any>;
+};
 
 /**
  * API pública de contactos.
@@ -150,6 +175,40 @@ export class ApiRecordsController {
   }
 
   /**
+   * PUT /api/v1/:slug/records?email=...|phone=...|documentNumber=...[&documentType=...]
+   * Actualizar un contacto identificándolo por un campo único en lugar del ID.
+   * Se debe enviar exactamente uno de: email, phone, documentNumber.
+   */
+  @Put()
+  async updateByIdentifier(
+    @Req() req: any,
+    @Param('slug') slug: string,
+    @Query('email') email: string | undefined,
+    @Query('phone') phone: string | undefined,
+    @Query('documentNumber') documentNumber: string | undefined,
+    @Query('documentType') documentType: string | undefined,
+    @Body() body: UpdateRecordBody,
+  ) {
+    const { tenantId, role } = await this.resolveTenant(req.user, slug);
+    this.requireAdmin(role);
+    const provided = (
+      [['email', email], ['phone', phone], ['documentNumber', documentNumber]] as const
+    ).filter(([, v]) => typeof v === 'string' && v.trim() !== '');
+    if (provided.length !== 1) {
+      throw new BadRequestException('Envía exactamente uno de: email, phone o documentNumber como query param');
+    }
+    const [field, value] = provided[0] as ['email' | 'phone' | 'documentNumber', string];
+    const matches = await this.recordsService.findByIdentifier(tenantId, field, value, documentType);
+    if (matches.length === 0) {
+      throw new NotFoundException('Contacto no encontrado');
+    }
+    if (matches.length > 1) {
+      throw new ConflictException(`Hay más de un contacto con ese ${field}. Usa el ID del contacto para actualizarlo.`);
+    }
+    return this.recordsService.updateRecord(matches[0].id, this.buildUpdateData(body));
+  }
+
+  /**
    * PUT /api/v1/:slug/records/:id
    * Actualizar un contacto existente.
    */
@@ -158,28 +217,7 @@ export class ApiRecordsController {
     @Req() req: any,
     @Param('slug') slug: string,
     @Param('id') id: string,
-    @Body() body: {
-      firstName?: string;
-      lastName?: string;
-      phone?: string;
-      countryCode?: string;
-      email?: string;
-      documentType?: string;
-      documentNumber?: string;
-      gender?: string;
-      birthDate?: string;
-      city?: string;
-      region?: string;
-      status?: string;
-      channelSource?: string;
-      source?: string;
-      score?: number;
-      optInWhatsapp?: boolean;
-      optInEmail?: boolean;
-      assignedTo?: string;
-      tags?: string[];
-      customData?: Record<string, any>;
-    },
+    @Body() body: UpdateRecordBody,
   ) {
     const { tenantId, role } = await this.resolveTenant(req.user, slug);
     this.requireAdmin(role);
@@ -192,10 +230,13 @@ export class ApiRecordsController {
       throw new ForbiddenException('No tienes acceso a este contacto');
     }
 
+    return this.recordsService.updateRecord(id, this.buildUpdateData(body));
+  }
+
+  private buildUpdateData(body: UpdateRecordBody): any {
     const data: any = { ...body };
     if (data.birthDate) data.birthDate = new Date(data.birthDate);
-
-    return this.recordsService.updateRecord(id, data);
+    return data;
   }
 
   /**
