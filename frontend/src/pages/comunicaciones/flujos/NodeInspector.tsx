@@ -1,6 +1,6 @@
-import { useContext, useRef, useState } from "react";
-import { FlowEditorContext } from "./editorContext";
-import { ExternalLink, FileText, Loader2, Phone, Plus, Trash2, Upload, X } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { FlowEditorContext, VariableInsertContext, type VariableInsertContextValue, type VariableInsertTarget } from "./editorContext";
+import { ExternalLink, FileText, Loader2, Maximize2, Minimize2, Phone, Plus, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { VariableInput, VariableTextarea } from "./VariableField";
@@ -17,6 +17,8 @@ import { ProjectAnswersFields } from "./ProjectAnswersFields";
 import { GenerateEditor } from "./GenerateEditor";
 import { HttpEditor } from "./HttpEditor";
 import { FlowSelect } from "./FlowSelect";
+import { InputPanel } from "./InputPanel";
+import { usedVariables, type NodeScope, type ScopeNode } from "./flowScope";
 import { optionLabel } from "./conditions";
 import {
   ACTION_LABELS,
@@ -61,6 +63,13 @@ interface NodeInspectorProps {
   variables: string[];
   /** Todo lo que ofrece el selector de campos de la condición (CRM, personalizados, flujo, especiales) */
   variableOptions: VariableOption[];
+  /** Qué variables le llegan a este nodo según los caminos del lienzo */
+  scope?: NodeScope;
+  /** Todos los nodos del flujo (para nombrar de dónde llega cada variable) */
+  nodes: ScopeNode[];
+  /** Modo ampliado: el inspector se muestra como modal con el panel de entrada */
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
   tenantId?: string;
   /** null = aún no se sabe; false = el servidor no puede generar enlaces públicos */
   linkTracking: boolean | null;
@@ -79,6 +88,10 @@ export function NodeInspector({
   inboxes,
   variables,
   variableOptions,
+  scope,
+  nodes,
+  expanded,
+  onExpandedChange,
   tenantId,
   linkTracking,
   onChange,
@@ -88,26 +101,63 @@ export function NodeInspector({
   const set = (patch: Partial<FlowNodeData>) => onChange({ ...data, ...patch });
   const variableListId = `vars-${nodeId}`;
 
-  return (
-    <aside className="w-80 shrink-0 border-l border-border bg-card flex flex-col min-h-0" aria-label="Editar nodo">
+  // El último campo de texto que se enfocó recibe las variables que se pulsan en el panel de entrada.
+  const lastTarget = useRef<VariableInsertTarget | null>(null);
+  const insertValue = useMemo<VariableInsertContextValue>(
+    () => ({
+      register: (t) => {
+        lastTarget.current = t;
+      },
+      unregister: (t) => {
+        if (lastTarget.current === t) lastTarget.current = null;
+      },
+      insert: (key) => lastTarget.current?.insert(key) ?? false,
+    }),
+    [],
+  );
+  const used = useMemo(() => usedVariables({ id: nodeId, type, data }), [nodeId, type, data]);
+
+  // Esc cierra el modo ampliado sin cerrar el nodo (si un desplegable ya lo usó, no).
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) onExpandedChange(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded, onExpandedChange]);
+
+  const content = (
+    <>
       <div className="px-4 py-3 border-b border-border flex items-center justify-between">
         <h3 className="text-sm font-semibold text-foreground">{NODE_LABELS[type]}</h3>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Cerrar panel"
-          className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onExpandedChange(!expanded)}
+            aria-label={expanded ? "Reducir panel" : "Expandir panel"}
+            title={expanded ? "Reducir" : "Expandir con la información disponible"}
+            className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+          >
+            {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar panel"
+            className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
-
       <datalist id={variableListId}>
         {variables.map((v) => (
           <option key={v} value={v} />
         ))}
       </datalist>
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto">
+       <div className={cn("p-4 space-y-4", expanded && "mx-auto w-full max-w-3xl")}>
         {type === "start" && (
           <p className="text-xs text-muted-foreground">
             Punto de entrada del flujo. Conecta su salida con el primer paso. Los disparadores (palabras clave, conversación
@@ -192,6 +242,7 @@ export function NodeInspector({
             </p>
           </div>
         )}
+       </div>
       </div>
 
       {type !== "start" && (
@@ -206,7 +257,29 @@ export function NodeInspector({
           </button>
         </div>
       )}
-    </aside>
+    </>
+  );
+  return (
+    <VariableInsertContext.Provider value={insertValue}>
+      {expanded ? (
+        // z-[60]: por debajo de la lista de variables (z-70) y de los desplegables (z-9999).
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Editar nodo"
+            className="flex h-[85vh] w-full max-w-6xl overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-xl"
+          >
+            <InputPanel scope={scope} options={variableOptions} nodes={nodes} used={used} className="w-80 shrink-0 border-r border-border" />
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
+          </div>
+        </div>
+      ) : (
+        <aside className="w-80 shrink-0 border-l border-border bg-card flex flex-col min-h-0" aria-label="Editar nodo">
+          {content}
+        </aside>
+      )}
+    </VariableInsertContext.Provider>
   );
 }
 

@@ -20,7 +20,22 @@ export interface VariableOption {
   writable?: boolean;
   /** Solo la acción «Actualizar contacto» puede escribir este campo (p. ej. Estado) */
   actionWritable?: boolean;
+  /** Sección del campo dentro de su grupo (p. ej. `identificacion`, `ubicacion` en el CRM) */
+  section?: string;
 }
+
+/** Nombre visible de las secciones de campos del CRM (`group` del catálogo del servidor). */
+export const CRM_SECTION_LABELS: Record<string, string> = {
+  identificacion: "Identificación",
+  contacto: "Contacto",
+  demografia: "Demografía",
+  ubicacion: "Ubicación",
+  segmentacion: "Segmentación",
+  consentimiento: "Consentimiento",
+  actividad: "Actividad",
+  atribucion: "Atribución",
+  general: "General",
+};
 
 /** Respuesta de GET /conversation-flows/variables */
 export interface VariableCatalog {
@@ -70,6 +85,8 @@ export function buildVariableOptions(
   flowVariables: string[],
   catalog: VariableCatalog | null,
   meta: Record<string, VariableMeta> = {},
+  /** Texto secundario por clave de variable del flujo (p. ej. de qué nodo llega) */
+  flowHints: Record<string, string> = {},
 ): VariableOption[] {
   const special = catalog?.special ?? FALLBACK_SPECIAL;
   const reserved = new Set(special.map((s) => s.key));
@@ -89,11 +106,14 @@ export function buildVariableOptions(
       key,
       label: key,
       group: "flow",
-      hint: crmKeys.has(key) ? "También es un campo del CRM; esta variable tiene prioridad" : undefined,
+      hint:
+        [flowHints[key], crmKeys.has(key) ? "También es un campo del CRM; esta variable tiene prioridad" : ""]
+          .filter(Boolean)
+          .join(" · ") || undefined,
       ...meta[key],
     });
   }
-  for (const f of catalog?.crm ?? []) add({ key: f.key, label: f.label, group: "crm", type: normalizeType(f.type), options: f.options, writable: !!f.writable, actionWritable: !!f.actionWritable });
+  for (const f of catalog?.crm ?? []) add({ key: f.key, label: f.label, group: "crm", type: normalizeType(f.type), options: f.options, writable: !!f.writable, actionWritable: !!f.actionWritable, section: f.group });
   for (const f of catalog?.custom ?? []) add({
       key: f.key,
       label: f.label,

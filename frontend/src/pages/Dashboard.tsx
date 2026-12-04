@@ -143,7 +143,9 @@ export function Dashboard() {
         className="px-5 pt-3 pb-3 shrink-0 rounded-b-2xl"
         style={{ backgroundImage: `url(${headerBg})`, backgroundSize: "cover", backgroundPosition: "center" }}
       >
-        <h1 className="text-2xl font-bold text-white mb-6">Dashboard</h1>
+        <h1 className="text-2xl font-bold text-white mb-6">
+          {currentTenant?.tenant.name ? `Panel ${currentTenant.tenant.name}` : "Dashboard"}
+        </h1>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {statCards.map((stat) => (
             <div

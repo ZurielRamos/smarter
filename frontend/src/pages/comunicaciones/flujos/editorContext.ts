@@ -31,3 +31,19 @@ export const FlowEditorContext = createContext<FlowEditorContextValue>({ flows: 
 export const FLOW_CHANNELS = new Set(["whatsapp", "messenger", "instagram", "chat", "evolution"]);
 
 export { EMPTY_TRIGGERS } from "./triggers";
+
+/**
+ * Inserción de variables con un clic desde el panel de entrada: el campo de texto
+ * que se estaba editando se registra al enfocarse y `insert` escribe `{{clave}}` en él.
+ */
+export interface VariableInsertTarget {
+  /** Escribe `{{key}}` en el campo; false si ya no se puede (p. ej. está desmontado) */
+  insert: (key: string) => boolean;
+}
+export interface VariableInsertContextValue {
+  register: (target: VariableInsertTarget) => void;
+  unregister: (target: VariableInsertTarget) => void;
+  /** Inserta en el último campo activo. false si no hay ninguno. */
+  insert: (key: string) => boolean;
+}
+export const VariableInsertContext = createContext<VariableInsertContextValue | null>(null);

@@ -46,6 +46,8 @@ import { nodeTypes } from "./nodeTypes";
 import { defaultGenerateConfig, generatedVariables } from "./generate";
 import { clearHttpSamples, defaultHttpConfig, httpVariables } from "./http";
 import { NodeInspector } from "./NodeInspector";
+import { nodeDisplayName } from "./nodeNames";
+import { PATH_SPECIALS, computeScopes } from "./flowScope";
 import { TriggersModal } from "./TriggersModal";
 import { hasAutoTriggers, normalizeTriggers } from "./triggers";
 import {
@@ -249,6 +251,8 @@ function FlujoEditorInner() {
   const [showDelete, setShowDelete] = useState(false);
   // Pantalla completa: el editor cubre toda la ventana (sin menú ni lista de flujos).
   const [fullscreen, setFullscreen] = useState(false);
+  // Vive aquí (no en el inspector) para mantenerse al cambiar de nodo, porque el inspector se remonta por `key`.
+  const [inspectorExpanded, setInspectorExpanded] = useState(false);
   const [showActivateWarning, setShowActivateWarning] = useState(false);
 
   // ─── Carga ───
@@ -395,6 +399,7 @@ function FlujoEditorInner() {
     setNodes((nds) => nds.filter((n) => n.id !== id));
     setEdges((eds) => eds.filter((e) => e.source !== id && e.target !== id));
     setSelectedId(null);
+    setInspectorExpanded(false);
     markDirty();
   };
 
@@ -480,6 +485,32 @@ function FlujoEditorInner() {
     [variables, variableCatalog, variableMeta],
   );
 
+  // Qué le llega a cada nodo según los caminos del lienzo.
+  const scopes = useMemo(() => computeScopes(nodes, edges), [nodes, edges]);
+  // Opciones del nodo seleccionado: del flujo solo lo que le llega (primero lo que siempre llega).
+  const scopedOptions = useMemo(() => {
+    const scope = selectedId ? scopes.get(selectedId) : undefined;
+    if (!scope) return variableOptions;
+    if (!scope.reachable) {
+      const hints = Object.fromEntries(variables.map((k) => [k, "Este nodo aún no está conectado al inicio"]));
+      return buildVariableOptions(variables, variableCatalog, variableMeta, hints);
+    }
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const keys = [...scope.vars.keys()].sort();
+    const always = keys.filter((k) => scope.vars.get(k)?.always);
+    const partial = keys.filter((k) => !scope.vars.get(k)?.always);
+    const hints: Record<string, string> = {};
+    for (const k of partial) {
+      const from = [...new Set((scope.vars.get(k)?.sources ?? []).map((id) => nodeDisplayName(byId.get(id))))].join(", ");
+      hints[k] = `Solo llega por algunos caminos · desde: ${from}`;
+    }
+    // Las especiales que dependen de un nodo anterior (botón, IA, tiempo agotado…) solo si le llegan.
+    return buildVariableOptions([...always, ...partial], variableCatalog, variableMeta, hints)
+      .filter((o) => o.group !== "special" || !PATH_SPECIALS.has(o.key) || scope.vars.has(o.key))
+      .map((o) => (o.group === "special" && hints[o.key] ? { ...o, hint: hints[o.key] } : o));
+  }, [selectedId, scopes, nodes, variables, variableCatalog, variableMeta, variableOptions]);
+  const scopedVariables = useMemo(() => scopedOptions.filter((o) => o.group === "flow").map((o) => o.key), [scopedOptions]);
+
   // ─── Guardado ───
   const save = useCallback(
     async (extra?: { status?: FlowStatus; triggers?: FlowTriggers }): Promise<boolean> => {
@@ -545,12 +576,12 @@ function FlujoEditorInner() {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
-      if (showTriggers || showDelete || showActivateWarning) return;
+      if (showTriggers || showDelete || showActivateWarning || inspectorExpanded) return;
       setFullscreen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen, showTriggers, showDelete, showActivateWarning]);
+  }, [fullscreen, showTriggers, showDelete, showActivateWarning, inspectorExpanded]);
   const hasTriggers = hasAutoTriggers(triggers);
 
   const activate = async () => {
@@ -729,6 +760,7 @@ function FlujoEditorInner() {
           </div>
 
           {selectedNode && (
+           <FlowVariablesContext.Provider value={scopedOptions}>
             <NodeInspector
               key={selectedNode.id}
               nodeId={selectedNode.id}
@@ -738,14 +770,22 @@ function FlujoEditorInner() {
               currentFlowId={flow.id}
               labels={labels}
               inboxes={inboxes}
-              variables={variables}
-              variableOptions={variableOptions}
+              variables={scopedVariables}
+              variableOptions={scopedOptions}
+              scope={scopes.get(selectedNode.id)}
+              nodes={nodes}
+              expanded={inspectorExpanded}
+              onExpandedChange={setInspectorExpanded}
               tenantId={tenantId}
               linkTracking={linkTracking}
               onChange={(d) => updateNodeData(selectedNode.id, d)}
               onDelete={() => deleteNode(selectedNode.id)}
-              onClose={() => setSelectedId(null)}
+              onClose={() => {
+                setSelectedId(null);
+                setInspectorExpanded(false);
+              }}
             />
+           </FlowVariablesContext.Provider>
           )}
         </div>
       </div>

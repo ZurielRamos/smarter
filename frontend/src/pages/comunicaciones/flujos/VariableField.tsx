@@ -14,7 +14,7 @@ import { Bold, Code, Italic, List, ListOrdered, Quote, Strikethrough } from "luc
 import { cn } from "@/lib/utils";
 import { caretCoordinates } from "./caretCoordinates";
 import { toggleInline, toggleLines, type Edit, type InlineFormat, type LineFormat } from "./whatsappFormat";
-import { FlowVariablesContext } from "./editorContext";
+import { FlowVariablesContext, VariableInsertContext, type VariableInsertTarget } from "./editorContext";
 import {
   VARIABLE_GROUP_LABELS,
   applyVariable,
@@ -100,7 +100,10 @@ function VariableField({
   ...rest
 }: FieldProps & { multiline?: boolean; rows?: number; formatting?: boolean }) {
   const options = useContext(FlowVariablesContext);
+  const insertCtx = useContext(VariableInsertContext);
   const ref = useRef<FieldElement | null>(null);
+  // Última selección del campo: al pulsar el panel de variables el cursor ya no es el del campo.
+  const lastSelection = useRef<{ start: number; end: number } | null>(null);
   const baseId = useId();
   const listId = `${baseId}-list`;
   const optionId = (i: number) => `${baseId}-opt-${i}`;
@@ -116,6 +119,39 @@ function VariableField({
   // tiene el valor anterior: un evento de selección que llegue en ese hueco
   // reabriría la lista con el disparador viejo.
   const inserting = useRef(false);
+  const saveSelection = (el: FieldElement) => {
+    lastSelection.current = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.selectionStart ?? el.value.length,
+    };
+  };
+  // Siempre apunta a la última versión de onChange.
+  const latest = useRef({ onChange });
+  latest.current = { onChange };
+  const target = useRef<VariableInsertTarget>({
+    insert: (key) => {
+      const el = ref.current;
+      if (!el || !el.isConnected) return false;
+      const sel = lastSelection.current ?? { start: el.value.length, end: el.value.length };
+      const start = Math.min(sel.start, el.value.length);
+      const end = Math.min(Math.max(sel.end, start), el.value.length);
+      // Dentro de un `{` o `{{` abierto (o de una variable) se reemplaza ese fragmento.
+      const open = start === end ? detectTrigger(el.value, start) : null;
+      const result = applyVariable(el.value, open ?? { start, end, query: "" }, key);
+      pendingCaret.current = result.caret;
+      lastSelection.current = { start: result.caret, end: result.caret };
+      inserting.current = true;
+      latest.current.onChange(result.text);
+      setTrigger(null);
+      setDismissedAt(null);
+      el.focus();
+      return true;
+    },
+  });
+  useEffect(() => {
+    const t = target.current;
+    return () => insertCtx?.unregister(t);
+  }, [insertCtx]);
 
   const grouped = useMemo(
     () => groupOptions(trigger ? filterOptions(options, trigger.query) : []),
@@ -280,12 +316,22 @@ function VariableField({
     "aria-activedescendant": open && flat.length > 0 ? optionId(Math.min(active, flat.length - 1)) : undefined,
     onChange: (e: ChangeEvent<FieldElement>) => {
       inserting.current = false;
+      saveSelection(e.target);
       onChange(e.target.value);
       sync(e.target);
     },
-    onSelect: (e: React.SyntheticEvent<FieldElement>) => sync(e.currentTarget),
+    onSelect: (e: React.SyntheticEvent<FieldElement>) => {
+      saveSelection(e.currentTarget);
+      sync(e.currentTarget);
+    },
+    onKeyUp: (e: KeyboardEvent<FieldElement>) => saveSelection(e.currentTarget),
+    onFocus: (e: React.FocusEvent<FieldElement>) => {
+      saveSelection(e.currentTarget);
+      insertCtx?.register(target.current);
+    },
     onKeyDown: handleKeyDown,
-    onBlur: () => {
+    onBlur: (e: React.FocusEvent<FieldElement>) => {
+      saveSelection(e.currentTarget);
       inserting.current = false;
       setTrigger(null);
       setDismissedAt(null);
