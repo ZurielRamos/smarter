@@ -36,6 +36,7 @@ import {
   Globe,
   Workflow,
   Zap,
+  Hourglass,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@/context/AuthContext";
@@ -85,6 +86,7 @@ const ADDABLE: { type: Exclude<FlowNodeType, "start">; label: string; icon: Reac
   { type: "ai_agent", label: "Conversación IA", icon: <Bot className="h-3.5 w-3.5" />, className: "text-fuchsia-700 dark:text-fuchsia-300" },
   { type: "ai_generate", label: "Generación IA", icon: <Wand2 className="h-3.5 w-3.5" />, className: "text-violet-700 dark:text-violet-300" },
   { type: "http_request", label: "Petición API", icon: <Globe className="h-3.5 w-3.5" />, className: "text-sky-700 dark:text-sky-300" },
+  { type: "wait_event", label: "Esperar evento", icon: <Hourglass className="h-3.5 w-3.5" />, className: "text-orange-700 dark:text-orange-300" },
   { type: "start_flow", label: "Iniciar flujo", icon: <Workflow className="h-3.5 w-3.5" />, className: "text-brand-700 dark:text-brand-200" },
 ];
 
@@ -167,6 +169,12 @@ function validHandles(node: RFNode): Set<string> {
         ...timeout,
       ]);
     }
+    case "wait_event":
+      return new Set([
+        "next",
+        ...(node.data.awaitFlowIds || []).map((id) => `flow:${id}`),
+        ...(node.data.timeout?.enabled ? ["timeout"] : []),
+      ]);
     case "user_input":
       // «Sin respuesta válida» se usa al agotarse los intentos.
       return new Set(["next", "invalid", ...(node.data.timeout?.enabled ? ["timeout"] : [])]);

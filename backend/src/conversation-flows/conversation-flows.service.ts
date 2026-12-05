@@ -133,6 +133,9 @@ import {
 import { executeFlowHttp } from './flow-http.util';
 import { maskFlow, sanitizeHttpConfig } from './flow-http-sanitize.util';
 
+/** Flujos que un nodo «Esperar evento» puede esperar a la vez. */
+const MAX_AWAITED_FLOWS = 10;
+
 const NODE_TYPES = new Set<FlowNodeType>([
   'start',
   'message',
@@ -143,6 +146,7 @@ const NODE_TYPES = new Set<FlowNodeType>([
   'ai_agent',
   'ai_generate',
   'http_request',
+  'wait_event',
 ]);
 const ACTION_TYPES = new Set<FlowAction['type']>([
   'set_variable',
@@ -776,6 +780,23 @@ export class ConversationFlowsService {
           if (timeout) node.data.timeout = timeout;
           break;
         }
+        case 'wait_event': {
+          const awaited: string[] = [];
+          for (const raw of (Array.isArray(d.awaitFlowIds)
+            ? d.awaitFlowIds
+            : []
+          ).slice(0, MAX_AWAITED_FLOWS)) {
+            const id = String(raw || '');
+            if (!id || id === flow.id || awaited.includes(id)) continue;
+            // Cada flujo a esperar debe pertenecer a la misma cuenta.
+            if (await this.loadForTenant(flow.tenantId, id)) awaited.push(id);
+          }
+          if (awaited.length) node.data.awaitFlowIds = awaited;
+          // Espera una llamada externa; «Sin respuesta» y los recordatorios usan el mismo plazo.
+          const timeout = this.sanitizeTimeout(d.timeout);
+          if (timeout) node.data.timeout = timeout;
+          break;
+        }
         case 'ai_generate':
           node.data.generate = await this.sanitizeGenerate(
             d.generate,
@@ -1046,8 +1067,14 @@ export class ConversationFlowsService {
       case 'ai_generate':
       case 'http_request':
         return handle === 'next' || handle === 'error';
+      case 'wait_event':
+        // «Evento recibido» (API), una salida por flujo a esperar y «Sin respuesta».
+        if (handle === 'timeout') return !!node.data.timeout?.enabled;
+        if (handle.startsWith('flow:'))
+          return !!node.data.awaitFlowIds?.includes(handle.slice(5));
+        return handle === 'next';
       case 'user_input':
-        // «Siguiente», «Sin respuesta válida» (se agotaron los intentos) y
+        // «Siguiente», «Sin respuesta válida' (se agotaron los intentos) y
         // «Sin respuesta» (no respondió a tiempo).
         if (handle === 'timeout') return !!node.data.timeout?.enabled;
         return handle === 'next' || handle === 'invalid';

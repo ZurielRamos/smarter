@@ -235,6 +235,14 @@ export type FlowLoader = (flowId: string) => Promise<ConversationFlow | null>;
 
 /** Prefijo de los ids de botón enviados a los canales: cf:<flowId>:<nodeId>:<buttonId> */
 const PAYLOAD_PREFIX = 'cf:';
+/** Nodos que puede ejecutar una continuación en silencio (no envían mensajes ni esperan al contacto). */
+const SILENT_NODE_TYPES: ReadonlySet<string> = new Set([
+  'start',
+  'action',
+  'condition',
+  'http_request',
+  'ai_generate',
+]);
 /** Límite de nodos ejecutados por turno, evita bucles infinitos entre flujos. */
 const MAX_STEPS_PER_TURN = 60;
 
@@ -409,6 +417,9 @@ export class ConversationFlowEngine {
       return result;
     }
 
+    // Esperando un evento externo: lo que escriba el contacto no avanza el flujo
+    // ni cancela la espera; lo atiende el bot o un agente.
+    if (state.waitingFor === 'event') return result;
     let text = (input.text || '').trim();
     // Esperando un botón: una nota de voz se transcribe si el nodo lo pide.
     if (
@@ -559,6 +570,93 @@ export class ConversationFlowEngine {
     return result;
   }
 
+  /**
+   * Llegó el evento externo que esperaba un nodo «Esperar evento»: sigue por
+   * «Evento recibido». Las variables recibidas se suman a las del flujo.
+   * handled=false si la conversación no está esperando en ese flujo.
+   */
+  async resumeFromEvent(
+    flowId: string,
+    state: ConversationFlowState | null,
+    currentVariables: Record<string, string>,
+    eventVariables: Record<string, string>,
+    loader: FlowLoader,
+    context: FlowContext,
+  ): Promise<FlowRunResult> {
+    const result = this.emptyResult({ ...currentVariables });
+    result.state = state;
+    if (!state || state.waitingFor !== 'event' || state.flowId !== flowId)
+      return result;
+    const flow = await loader(flowId);
+    const node = flow?.nodes.find((n) => n.id === state.nodeId);
+    if (!flow || !node || node.type !== 'wait_event') return result;
+    result.handled = true;
+    result.state = null;
+    Object.assign(result.variables, eventVariables);
+    result.variables.event_received = 'true';
+    (result.trace ??= []).push({
+      flowId: flow.id,
+      nodeId: node.id,
+      type: node.type,
+      at: new Date().toISOString(),
+      detail: 'Evento recibido',
+    });
+    const next = this.nextNodeId(flow, node.id, 'next');
+    if (next)
+      await this.runFrom(flow, next, result.variables, loader, context, result);
+    await this.armTimers(result, loader, state.token, context);
+    return result;
+  }
+  /**
+   * Se ejecutó otro flujo para el contacto: si este estaba esperando justo ese
+   * (nodo «Esperar evento» con «Flujo a esperar»), sigue por «Evento recibido»
+   * sin enviar mensajes. Se detiene en el primer nodo que escriba al contacto
+   * o espere su respuesta. handled=false si no aplica.
+   */
+  async resumeAfterFlowStart(
+    state: ConversationFlowState | null,
+    currentVariables: Record<string, string>,
+    startedFlowIds: string[],
+    loader: FlowLoader,
+    context: FlowContext,
+  ): Promise<FlowRunResult> {
+    const result = this.emptyResult({ ...currentVariables });
+    result.state = state;
+    if (!state || state.waitingFor !== 'event') return result;
+    const flow = await loader(state.flowId);
+    const node = flow?.nodes.find((n) => n.id === state.nodeId);
+    if (!flow || !node || node.type !== 'wait_event') return result;
+    // Primer flujo de la lista que se ejecutó; cada uno tiene su salida.
+    const awaited = (node.data.awaitFlowIds ?? []).find(
+      (id) => id !== flow.id && startedFlowIds.includes(id),
+    );
+    if (!awaited) return result;
+    result.handled = true;
+    result.state = null;
+    result.variables.event_received = 'true';
+    (result.trace ??= []).push({
+      flowId: flow.id,
+      nodeId: node.id,
+      type: node.type,
+      at: new Date().toISOString(),
+      detail: 'Se ejecutó el flujo esperado',
+    });
+    result.variables.awaited_flow_id = awaited;
+    const next = this.nextNodeId(flow, node.id, `flow:${awaited}`);
+    if (next)
+      await this.runFrom(
+        flow,
+        next,
+        result.variables,
+        loader,
+        context,
+        result,
+        true,
+      );
+    // Nada de lo que corre en silencio envía mensajes.
+    result.messages = [];
+    return result;
+  }
   /**
    * Un temporizador venció: envía el recordatorio o sigue por «Sin respuesta».
    * Solo actúa si la conversación sigue esperando en ese nodo con la misma
@@ -854,6 +952,7 @@ export class ConversationFlowEngine {
     loader: FlowLoader,
     context: FlowContext,
     result: FlowRunResult,
+    silent = false,
   ): Promise<void> {
     let flow = initialFlow;
     let nodeId: string | null = initialNodeId;
@@ -872,6 +971,11 @@ export class ConversationFlowEngine {
         (n) => n.id === nodeId,
       );
       if (!node) break;
+      // Continuación en silencio: solo acciones y nodos que no escriben al contacto.
+      if (silent && !SILENT_NODE_TYPES.has(node.type)) {
+        result.state = null;
+        return;
+      }
       (result.trace ??= []).push({
         flowId: flow.id,
         nodeId: node.id,
@@ -1092,6 +1196,10 @@ export class ConversationFlowEngine {
           nodeId = await this.runHttp(flow, node, variables, context, result);
           break;
 
+        case 'wait_event':
+          // Se queda esperando la llamada externa (API de eventos del flujo).
+          result.state = this.waitingState(flow.id, node.id, 'event');
+          return;
         case 'start_flow': {
           const targetId = node.data.targetFlowId;
           const target = targetId ? await loader(targetId) : null;

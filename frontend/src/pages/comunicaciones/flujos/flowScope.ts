@@ -65,7 +65,7 @@ export function nodeWrites(node: ScopeNode, hasEdge: (handle: string) => boolean
     if (variable) out.push({ variable, handles, certain });
   };
   // «Si no responde»: cuántas veces venció el tiempo en este flujo.
-  if (node.type === "message" || node.type === "user_input" || node.type === "ai_agent")
+  if (node.type === "message" || node.type === "user_input" || node.type === "ai_agent" || node.type === "wait_event")
     add("timeout_count", ["timeout"], true);
   switch (node.type) {
     case "message":
@@ -104,6 +104,9 @@ export function nodeWrites(node: ScopeNode, hasEdge: (handle: string) => boolean
       if (!certainNext) add("ai_error", ["next"], false);
       break;
     }
+    case "wait_event":
+      add("event_received", ["next"], true);
+      break;
     case "http_request": {
       for (const m of d.http?.mappings || []) add(m.variable, ["next"], true);
       add(HTTP_STATUS_VARIABLE, ["next", "error"], true);

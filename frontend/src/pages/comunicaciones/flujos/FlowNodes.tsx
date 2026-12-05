@@ -18,6 +18,7 @@ import {
   Wand2,
   Globe,
   Image as ImageIcon,
+  Hourglass,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ACTION_LABELS, VALIDATION_LABELS, type FlowNodeData } from "./types";
@@ -589,6 +590,36 @@ export function HttpNode({ data, selected }: NodeProps<FlowNode>) {
   );
 }
 
+export function WaitEventNode({ data, selected }: NodeProps<FlowNode>) {
+  const { flows } = useContext(FlowEditorContext);
+  const awaited = (data.awaitFlowIds ?? []).map((id) => ({ id, name: flows.find((fl) => fl.id === id)?.name ?? "(flujo eliminado)" }));
+  const t = data.timeout;
+  return (
+    <NodeShell
+      selected={selected}
+      header="Esperar evento"
+      headerClass="bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
+      icon={<Hourglass className="h-3.5 w-3.5" />}
+      warning={timeoutIssue(t) ?? (t?.enabled ? null : "Sin plazo: esperará indefinidamente")}
+    >
+      <p className="rounded-lg bg-muted/60 px-2.5 py-2 text-center text-[11px] text-muted-foreground">
+        {awaited.length ? (
+          <>Espera que se ejecute {awaited.length === 1 ? "otro flujo" : "uno de estos flujos"} para este contacto</>
+        ) : (
+          <>Pausa el flujo hasta que un sistema externo avise por la API</>
+        )}
+        {t?.enabled && <> o pasen {shortDuration(t.after, t.unit)}</>}.
+      </p>
+      <div className="space-y-1.5">
+        {awaited.map((a) => (
+          <OutputRow key={a.id} id={`flow:${a.id}`} label={`Se ejecutó «${a.name}»`} className="text-orange-700 dark:text-orange-300" />
+        ))}
+        <OutputRow id="next" label="Evento recibido (API)" className="text-orange-700 dark:text-orange-300" />
+        <TimeoutRow data={data} />
+      </div>
+    </NodeShell>
+  );
+}
 export function StartFlowNode({ data, selected }: NodeProps<FlowNode>) {
   const { flows, currentFlowId } = useContext(FlowEditorContext);
   const target = flows.find((f) => f.id === data.targetFlowId);

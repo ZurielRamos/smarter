@@ -23,6 +23,7 @@ import {
   forwardRef,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThan, SelectQueryBuilder, In, Not, IsNull } from 'typeorm';
@@ -4692,6 +4693,47 @@ export class ChatsService {
   }
 
   /** Persiste el estado del flujo, aplica sus efectos y envía sus mensajes. */
+  /**
+   * El contacto estaba esperando (nodo «Esperar evento») la ejecución de un
+   * flujo que acaba de iniciarse: ese flujo continúa en silencio y los cambios
+   * que haga a las variables pasan al flujo nuevo, salvo los que este ya tocó.
+   */
+  private async continueFlowsAwaitingStart(
+    inbox: Inbox,
+    conversation: Conversation,
+    conversationRef: any,
+    started: FlowRunResult,
+  ): Promise<void> {
+    if (conversation.flowState?.waitingFor !== 'event') return;
+    if (!started.startedFlowIds?.length) return;
+    try {
+      const before = { ...(conversation.flowVariables || {}) };
+      const cont = await this.conversationFlowEngine.resumeAfterFlowStart(
+        conversation.flowState,
+        before,
+        started.startedFlowIds,
+        (id) => this.conversationFlowsService.loadForTenant(inbox.tenantId, id),
+        await this.buildFlowContext(inbox, conversation),
+      );
+      if (!cont.handled) return;
+      await this.createSystemNote(
+        conversation.id,
+        '▶ Flujo en espera: continuó en silencio porque se ejecutó el flujo que esperaba.',
+        inbox.tenantId,
+      ).catch(() => {});
+      await this.applyFlowResult(inbox, conversation, conversationRef, cont);
+      for (const [key, value] of Object.entries(cont.variables)) {
+        if (before[key] !== value && started.variables[key] === before[key])
+          started.variables[key] = value;
+      }
+    } catch (err: any) {
+      console.warn(
+        '[ConversationFlow] No se pudo continuar el flujo en espera:',
+        err?.message || err,
+      );
+    }
+  }
+
   /** Publica el turno para quien sigue el flujo en vivo en el editor (si hay alguien). */
   private emitFlowTrace(
     conversationId: string,
@@ -4745,9 +4787,13 @@ export class ChatsService {
       input?: string | null;
     } = {},
   ): Promise<void> {
+    // Si este inicio es el flujo que otro estaba esperando, ese continúa en silencio antes.
+    if (opts.startInfo)
+      await this.continueFlowsAwaitingStart(inbox, conversation, conversationRef, result);
     const { effects } = result;
     this.emitFlowTrace(conversation.id, result, opts);
-    const previousToken = conversation.flowState?.token;
+    const previousState = conversation.flowState;
+    const previousToken = previousState?.token;
     conversation.flowState = result.state;
     conversation.flowVariables = result.variables;
 
@@ -4770,6 +4816,14 @@ export class ChatsService {
     // La espera cambió: se cancelan los temporizadores anteriores y se arman los
     // del nodo en el que quedó esperando («Si no responde»).
     if (result.state?.token !== previousToken) {
+      // Otro flujo tomó la conversación mientras esperaba un evento externo: la
+      // espera, sus recordatorios y su «Sin respuesta» quedan cancelados.
+      if (opts.startInfo && previousState?.waitingFor === 'event')
+        await this.createSystemNote(
+          conversation.id,
+          '⏹ Flujo: se canceló la espera del evento porque se inició otro flujo.',
+          inbox.tenantId,
+        ).catch(() => {});
       await this.flowTimersService
         .replace(inbox.tenantId, conversation.id, result.timers || [])
         .catch((err) =>
@@ -5040,6 +5094,58 @@ export class ChatsService {
     }
   }
 
+  /**
+   * Llegó el evento externo que esperaba el flujo (nodo «Esperar evento»).
+   * Lanza 409 si la conversación no está esperando en ese flujo (p. ej. el
+   * plazo ya venció o el contacto salió del flujo).
+   */
+  async resumeFlowEvent(
+    conversationId: string,
+    flowId: string,
+    opts: { variables?: Record<string, unknown> },
+  ): Promise<{ status: 'resumed'; conversationId: string; windowOpen: boolean }> {
+    const found = await this.conversationRepo.findOne({
+      where: { id: conversationId },
+      relations: { inbox: true },
+    });
+    const inbox = found?.inbox;
+    if (!found || !inbox) throw new NotFoundException('Conversación no encontrada');
+    let windowOpen = false;
+    let resumed = false;
+    await this.withInboundLock(`flow:${conversationId}`, async () => {
+      const conversation = await this.conversationRepo.findOne({
+        where: { id: conversationId },
+      });
+      if (!conversation) return;
+      const result = await this.conversationFlowEngine.resumeFromEvent(
+        flowId,
+        conversation.flowState,
+        conversation.flowVariables || {},
+        cleanStartVariables(opts.variables),
+        (id) => this.conversationFlowsService.loadForTenant(inbox.tenantId, id),
+        await this.buildFlowContext(inbox, conversation),
+      );
+      if (!result.handled) return;
+      resumed = true;
+      windowOpen = await this.isServiceWindowOpen(conversation.id, inbox.channel);
+      await this.createSystemNote(
+        conversation.id,
+        '▶ Flujo: llegó el evento que esperaba.',
+        inbox.tenantId,
+      );
+      // Fuera de la ventana de 24 h no se pueden enviar mensajes libres: se
+      // aplican los efectos y queda una nota (usa «Enviar plantilla» para avisar).
+      await this.applyFlowResult(inbox, conversation, conversation, result, {
+        suppressMessages: !windowOpen,
+      });
+    });
+    if (!resumed)
+      throw new ConflictException(
+        'La conversación no está esperando un evento en este flujo.',
+      );
+    return { status: 'resumed', conversationId, windowOpen };
+  }
+
   // === TEMPORIZADORES DE FLUJOS («Si no responde») ===
 
   /**
@@ -5080,7 +5186,9 @@ export class ChatsService {
           createdAt: MoreThan(timer.createdAt),
         },
       });
-      if (repliedSince > 0) return;
+      // Esperando un evento externo, lo que escriba el contacto no cancela la espera.
+      if (repliedSince > 0 && conversation.flowState?.waitingFor !== 'event')
+        return;
 
       const result = await this.conversationFlowEngine.resumeFromTimer(
         timer,

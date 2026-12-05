@@ -62,7 +62,7 @@ export function Flujos() {
   return (
     <>
       {/* List panel */}
-      <div className={cn("border-r border-border flex flex-col shrink-0", flowId ? "w-64" : "w-80")}>
+      <div className="w-64 border-r border-border flex flex-col shrink-0">
         <div className="px-3 py-3 border-b border-border flex items-center justify-between">
           <h3 className="text-xs font-semibold text-muted-foreground uppercase">Flujos</h3>
           <button

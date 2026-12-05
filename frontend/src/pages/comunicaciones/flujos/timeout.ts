@@ -22,7 +22,7 @@ export function shortDuration(amount: number, unit: FlowTimeUnit): string {
 
 /** ¿El nodo puede tener «Si no responde»? Solo los que esperan al contacto. */
 export function supportsTimeout(type: FlowNodeType, data: FlowNodeData): boolean {
-  if (type === "user_input" || type === "ai_agent") return true;
+  if (type === "user_input" || type === "ai_agent" || type === "wait_event") return true;
   if (type === "message") return (data.buttons || []).some((b) => (b.type ?? "reply") === "reply" && b.title?.trim());
   return false;
 }

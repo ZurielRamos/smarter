@@ -74,7 +74,8 @@ export type FlowNodeType =
   | "start_flow"
   | "ai_agent"
   | "ai_generate"
-  | "http_request";
+  | "http_request"
+  | "wait_event";
 export type FlowInputValidation =
   | "any"
   | "number"
@@ -403,6 +404,8 @@ export interface FlowNodeData {
   conditionOperator?: FlowConditionOperator;
   conditionValue?: string;
   targetFlowId?: string;
+  /** wait_event: flujos cuya ejecución continúa este flujo en silencio (una salida `flow:<id>` cada uno) */
+  awaitFlowIds?: string[];
   agent?: FlowAgentConfig;
   generate?: FlowAiGenerateConfig;
   http?: FlowHttpConfig;
@@ -589,6 +592,7 @@ export const NODE_LABELS: Record<FlowNodeType, string> = {
   ai_agent: "Conversación con IA",
   ai_generate: "Generación IA",
   http_request: "Petición API",
+  wait_event: "Esperar evento",
 };
 
 /** Id corto para nodos y botones (sin ":" porque viaja en el payload del canal). */

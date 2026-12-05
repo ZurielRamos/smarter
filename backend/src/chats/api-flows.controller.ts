@@ -185,4 +185,48 @@ export class ApiFlowsController {
       allowedInboxIds: allowed,
     });
   }
+
+  /**
+   * POST /api/v1/:slug/flows/:flowId/events
+   * Avisa que llegó el evento que esperaba un nodo «Esperar evento»: la
+   * conversación del contacto sigue por «Evento recibido». Solo administradores.
+   *
+   * Destinatario: igual que en `/webhook` (`conversationId`, o `inboxId` con
+   * `recordId` o `phone`). `variables` se suman a las del flujo. Responde 409 si
+   * la conversación no está esperando un evento en ese flujo.
+   */
+  @Post(':flowId/events')
+  async event(
+    @Req() req: any,
+    @Param('slug') slug: string,
+    @Param('flowId') flowId: string,
+    @Body()
+    body: {
+      conversationId?: string;
+      inboxId?: string;
+      recordId?: string;
+      phone?: string;
+      variables?: Record<string, string>;
+    },
+  ) {
+    const { tenantId, role } = await this.resolveTenant(req.user, slug);
+    if (!isAdminRole(role))
+      throw new ForbiddenException(
+        'Necesitas permisos de administrador para continuar flujos.',
+      );
+    if (!/^[0-9a-f-]{36}$/i.test(flowId))
+      throw new BadRequestException('flowId no es válido');
+    const flow = await this.flowsService.loadForTenant(tenantId, flowId);
+    if (!flow) throw new NotFoundException('Flujo no encontrado');
+    const conversationId =
+      await this.chatsService.resolveConversationForFlowStart(tenantId, {
+        conversationId: body?.conversationId,
+        inboxId: body?.inboxId,
+        recordId: body?.recordId,
+        phone: body?.phone,
+      });
+    return this.chatsService.resumeFlowEvent(conversationId, flowId, {
+      variables: body?.variables,
+    });
+  }
 }

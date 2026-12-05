@@ -82,7 +82,7 @@ const SOURCE_LABEL: Record<string, string> = {
   campaign: "campaña",
   subflow: "otro flujo",
 };
-const WAIT_LABEL: Record<string, string> = { button: "un botón", input: "una respuesta", agent: "un mensaje (IA)" };
+const WAIT_LABEL: Record<string, string> = { button: "un botón", input: "una respuesta", agent: "un mensaje (IA)", event: "un evento externo" };
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString("es-CO", { hour12: false });
 const contactLabel = (c: ConversationHit) =>

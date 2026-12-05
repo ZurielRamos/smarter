@@ -109,7 +109,8 @@ export type FlowNodeType =
   | 'start_flow'
   | 'ai_agent'
   | 'ai_generate'
-  | 'http_request';
+  | 'http_request'
+  | 'wait_event';
 
 /**
  * Tipo de respuesta que espera un nodo Entrada. Las de texto se validan y
@@ -575,6 +576,12 @@ export interface FlowNodeData {
   conditionValue?: string;
   /** start_flow: flujo a iniciar */
   targetFlowId?: string;
+  /**
+   * wait_event: flujos cuya ejecución para este contacto continúa este flujo, en
+   * silencio (solo acciones y nodos que no escriben al contacto). Cada uno tiene
+   * su propia salida `flow:<id>`.
+   */
+  awaitFlowIds?: string[];
   /** ai_agent: configuración de la conversación con IA */
   agent?: FlowAgentConfig;
   /** ai_generate: configuración de la generación con IA */
@@ -694,7 +701,7 @@ export interface ConversationFlowState {
   flowId: string;
   /** Nodo que espera respuesta (message con botones o user_input) */
   nodeId: string;
-  waitingFor: 'button' | 'input' | 'agent';
+  waitingFor: 'button' | 'input' | 'agent' | 'event';
   /**
    * Ficha de esta espera. Cambia cada vez que el contacto responde; un
    * temporizador solo actúa si la conversación sigue con la ficha con que se armó.

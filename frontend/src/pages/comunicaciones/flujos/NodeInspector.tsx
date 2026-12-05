@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FlowEditorContext, VariableInsertContext, type VariableInsertContextValue, type VariableInsertTarget } from "./editorContext";
 import { ExternalLink, FileText, Loader2, Maximize2, Minimize2, Phone, Plus, Trash2, Upload, X } from "lucide-react";
+import { useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { VariableInput, VariableTextarea } from "./VariableField";
@@ -221,6 +222,7 @@ export function NodeInspector({
             options={variableOptions}
           />
         )}
+        {type === "wait_event" && <WaitEventFields flowId={currentFlowId} flows={flows} data={data} set={set} />}
         {type === "condition" && <ConditionEditor data={data} set={set} options={variableOptions} labels={labels} inboxes={inboxes} />}
         {supportsTimeout(type, data) && <TimeoutEditor nodeType={type} data={data} set={set} />}
         {type === "start_flow" && (
@@ -1129,5 +1131,97 @@ function ProjectActionFields({
         Cada resultado queda como nota interna en la conversación.
       </p>
     </div>
+  );
+}
+
+/** Cómo avisar que llegó el evento: endpoint de la API y ejemplo. */
+function WaitEventFields({
+  flowId,
+  flows,
+  data,
+  set,
+}: {
+  flowId: string;
+  flows: { id: string; name: string }[];
+  data: FlowNodeData;
+  set: (p: Partial<FlowNodeData>) => void;
+}) {
+  const { slug } = useParams();
+  const base = (import.meta.env.VITE_API_URL as string | undefined) || "/api";
+  const origin = base.startsWith("http") ? base : `${window.location.origin}${base}`;
+  const url = `${origin}/v1/${slug}/flows/${flowId}/events`;
+  const example = `curl -X POST '${url}' \\
+  -H 'x-api-token: TU_TOKEN_DE_API' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"phone":"573001234567","inboxId":"ID_BANDEJA","variables":{"estado":"firmado"}}'`;
+  const copy = async (text: string) => {
+    await navigator.clipboard.writeText(text);
+    toast.success("Copiado");
+  };
+  const awaited = data.awaitFlowIds ?? [];
+  return (
+    <>
+    <div className="space-y-2 rounded-lg border border-border p-2.5">
+      <p className="text-xs font-medium text-foreground">Esperar la ejecución de otros flujos</p>
+      {awaited.map((id) => (
+        <div key={id} className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+            {flows.find((f) => f.id === id)?.name ?? "(flujo eliminado)"}
+          </span>
+          <button
+            type="button"
+            aria-label="Quitar flujo"
+            onClick={() => set({ awaitFlowIds: awaited.filter((x) => x !== id).length ? awaited.filter((x) => x !== id) : undefined })}
+            className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-red-600"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ))}
+      {awaited.length < 10 && (
+        <FlowSelect
+          aria-label="Agregar flujo a esperar"
+          searchable={flows.length > 8}
+          value=""
+          onChange={(v) => v && set({ awaitFlowIds: [...awaited, v] })}
+          placeholder={awaited.length ? "Agregar otro flujo…" : "Agregar un flujo a esperar…"}
+          options={flows.filter((f) => f.id !== flowId && !awaited.includes(f.id)).map((f) => ({ value: f.id, label: f.name }))}
+        />
+      )}
+      <p className="text-[11px] text-muted-foreground">
+        Cada flujo que agregues tiene su propia salida. Cuando uno se ejecute para este contacto (por webhook, palabra clave, campaña o como sea), este continúa por esa salida{" "}
+        <strong>sin enviar mensajes</strong>: solo corre acciones, condiciones, peticiones API y
+        generaciones con IA. Se detiene en el primer mensaje, entrada o conversación con IA, o si llega a «Iniciar flujo» o
+        a otra espera. Si se ejecuta cualquier otro flujo, esta espera se cancela.
+      </p>
+    </div>
+    <div className="space-y-2 rounded-lg border border-border p-2.5">
+      <p className="text-xs font-medium text-foreground">Cómo continuar el flujo desde la API</p>
+      <div className="flex items-center gap-1.5">
+        <input
+          readOnly
+          value={`POST ${url}`}
+          aria-label="Endpoint para avisar el evento"
+          onFocus={(e) => e.currentTarget.select()}
+          className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background font-mono text-[10px] text-foreground"
+        />
+        <button type="button" onClick={() => copy(example)} className="shrink-0 text-[11px] font-medium text-brand-600 dark:text-brand-200 hover:underline">
+          Copiar cURL
+        </button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        El flujo se queda aquí hasta que el sistema externo llame a ese endpoint con el contacto (
+        <code className="font-mono">phone</code>, <code className="font-mono">recordId</code> o{" "}
+        <code className="font-mono">conversationId</code>) y su token de API de administrador. Lo que mandes en{" "}
+        <code className="font-mono">variables</code> queda disponible como {"{{clave}}"} después del nodo. Responde 409 si
+        el contacto ya no está esperando aquí (por ejemplo, venció el plazo).
+      </p>
+      <p className="text-[11px] text-muted-foreground">
+        Si no llega a tiempo, el flujo sigue por <strong>Sin respuesta</strong>: actívalo abajo y agrega recordatorios antes
+        del plazo. Lo que escriba el contacto mientras espera no cancela la espera. Fuera de la ventana de 24 h de WhatsApp,
+        los recordatorios usan su plantilla; para avisar después del evento usa una acción «Enviar plantilla».
+      </p>
+    </div>
+    </>
   );
 }
