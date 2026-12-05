@@ -102,6 +102,12 @@ export function NoMatchEditor({ data, set }: { data: FlowNodeData; set: (p: Part
       )}
 
       <Toggle
+        checked={!!nm.transcribeAudio}
+        onChange={(v) => setNm({ transcribeAudio: v || undefined })}
+        label="Entender notas de voz"
+        description="Si responde con un audio, se transcribe a texto y se reconoce la opción igual que si la hubiera escrito. Consume créditos de IA por cada audio."
+      />
+      <Toggle
         checked={!!nm.ai}
         onChange={(v) => setNm({ ai: v || undefined, aiMode: v ? nm.aiMode : undefined })}
         label="Entender respuestas libres con IA"

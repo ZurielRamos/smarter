@@ -43,6 +43,26 @@ export class ConversationAccessService {
     return row?.tenantId ?? null;
   }
 
+  /** Estado actual del flujo de la conversación (seguimiento en vivo). */
+  async getFlowSnapshot(conversationId: string) {
+    if (!UUID_RE.test(conversationId)) return null;
+    const c = await this.conversationRepo.findOne({
+      where: { id: conversationId },
+      select: { id: true, flowState: true, flowVariables: true },
+    });
+    if (!c) return null;
+    return {
+      waiting: c.flowState
+        ? {
+            flowId: c.flowState.flowId,
+            nodeId: c.flowState.nodeId,
+            waitingFor: c.flowState.waitingFor,
+          }
+        : null,
+      variables: c.flowVariables ?? {},
+    };
+  }
+
   async assertAccess(user: AuthUser | undefined, conversationId: string): Promise<void> {
     if (user?.isSuperAdmin) return;
     const tenantId = await this.getTenantId(conversationId);

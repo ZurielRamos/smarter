@@ -129,7 +129,20 @@ export interface FlowProjectAction {
   onlyIfEmpty?: boolean;
 }
 
+/** Un nodo ejecutado en el turno (para el seguimiento en vivo del editor). */
+export interface FlowTraceStep {
+  flowId: string;
+  nodeId: string;
+  type: string;
+  /** ISO */
+  at: string;
+  /** Rama elegida por una Condición */
+  detail?: string;
+}
+
 export interface FlowRunResult {
+  /** Nodos recorridos en el turno, en orden. */
+  trace?: FlowTraceStep[];
   /** true si el flujo atendió el mensaje (el bot no debe responder). */
   handled: boolean;
   messages: FlowOutgoingMessage[];
@@ -257,6 +270,16 @@ export class ConversationFlowEngine {
   /** La IA es opcional: sin ella las entradas se validan solo con reglas. */
   constructor(@Optional() private readonly ai?: FlowAiService) {}
 
+  /** Transcribe una nota de voz del contacto. null si no hay IA o no se pudo. */
+  async transcribeVoice(
+    tenantId: string,
+    flowId: string,
+    media: FlowInputMedia | null | undefined,
+  ): Promise<string | null> {
+    if (!this.ai || !media?.url || mediaKindOf(media.type) !== 'audio')
+      return null;
+    return this.ai.transcribe(tenantId, flowId, media.url);
+  }
   /** Inicia un flujo desde su nodo Inicio. */
   async start(
     flow: ConversationFlow,
@@ -386,7 +409,18 @@ export class ConversationFlowEngine {
       return result;
     }
 
-    const text = (input.text || '').trim();
+    let text = (input.text || '').trim();
+    // Esperando un botón: una nota de voz se transcribe si el nodo lo pide.
+    if (
+      !text &&
+      state.waitingFor === 'button' &&
+      node.data.noMatch?.transcribeAudio
+    ) {
+      text =
+        (
+          await this.transcribeVoice(flow.tenantId, flow.id, input.media)
+        )?.trim() || '';
+    }
     // El contacto respondió (aunque no sirva): ficha nueva, el plazo vuelve a empezar.
     const retryState = (): ConversationFlowState => ({
       ...state,
@@ -838,6 +872,12 @@ export class ConversationFlowEngine {
         (n) => n.id === nodeId,
       );
       if (!node) break;
+      (result.trace ??= []).push({
+        flowId: flow.id,
+        nodeId: node.id,
+        type: node.type,
+        at: new Date().toISOString(),
+      });
 
       switch (node.type) {
         case 'start':
@@ -1005,6 +1045,9 @@ export class ConversationFlowEngine {
             const env = this.conditionEnv(variables, context);
             const hit = node.data.branches.find((b) => evaluateBranch(b, env));
             if (hit) variables.last_branch = hit.name;
+            result.trace![result.trace!.length - 1].detail = hit
+              ? hit.name
+              : 'Si no';
             nodeId = this.nextNodeId(
               flow,
               node.id,
@@ -1092,6 +1135,7 @@ export class ConversationFlowEngine {
       startedFlowIds: [],
       contactUpdates: {},
       timers: [],
+      trace: [],
     };
   }
 
@@ -1319,7 +1363,19 @@ export class ConversationFlowEngine {
       context,
     ).trim();
     if (first) {
-      result.messages.push({ text: first });
+      const header =
+        this.interpolate(config.firstHeader || '', variables, context)
+          .trim()
+          .slice(0, 60) || undefined;
+      const footer =
+        this.interpolate(config.firstFooter || '', variables, context)
+          .trim()
+          .slice(0, 60) || undefined;
+      result.messages.push({
+        text: first,
+        ...(header ? { header } : {}),
+        ...(footer ? { footer } : {}),
+      });
       result.state = this.agentState(
         flow.id,
         node.id,

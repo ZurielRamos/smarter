@@ -214,6 +214,7 @@ const START_SOURCE_NOTE: Record<FlowDirectStartSource, string> = {
   manual: 'desde el chat',
   automation: 'por una automatización',
   api: 'por la API',
+  webhook: 'por webhook',
 };
 
 /** Variables de entrada de un inicio directo: claves {{válidas}}, valores de texto. */
@@ -4100,9 +4101,26 @@ export class ChatsService {
           },
         });
       }
-      // 4) Palabra clave.
+      // 4) Palabra clave. Una nota de voz se transcribe solo si algún flujo de
+      //    la bandeja tiene una palabra clave que lo pida.
       if (notHandled() && content)
         await tryStart({ kind: 'keyword', text: content });
+      else if (notHandled() && !content && media?.url) {
+        const voiceFlowId = await this.conversationFlowsService
+          .voiceKeywordFlowId(inbox.tenantId, inbox.id)
+          .catch(() => null);
+        if (voiceFlowId) {
+          const transcript = await this.conversationFlowEngine
+            .transcribeVoice(inbox.tenantId, voiceFlowId, media)
+            .catch(() => null);
+          if (transcript)
+            await tryStart({
+              kind: 'keyword',
+              text: transcript,
+              viaAudio: true,
+            });
+        }
+      }
       // 5) Flujo en curso.
       if (notHandled() && conversation.flowState) {
         result = await this.conversationFlowEngine.resume(
@@ -4137,6 +4155,7 @@ export class ChatsService {
       handled = true;
       await this.applyFlowResult(inbox, conversation, conversationRef, final, {
         startInfo,
+        input: content,
       });
     });
     return handled;
@@ -4267,6 +4286,10 @@ export class ChatsService {
       template?: FlowStartTemplate | null;
       performedBy?: string | null;
       performedByName?: string | null;
+      /** Referencia del inicio (p. ej. el disparador webhook); por defecto, quien lo ordenó */
+      startRef?: string | null;
+      /** Si se indica, la conversación debe ser de una de estas bandejas */
+      allowedInboxIds?: string[];
     },
   ): Promise<FlowStartResult> {
     const conversation = await this.conversationRepo.findOne({
@@ -4275,6 +4298,8 @@ export class ChatsService {
     });
     if (!conversation) throw new NotFoundException('Conversación no encontrada');
     const inbox = conversation.inbox;
+    if (opts.allowedInboxIds?.length && !opts.allowedInboxIds.includes(inbox.id))
+      throw new BadRequestException('Esa bandeja no está permitida en este disparador');
     if (!ChatsService.FLOW_CHANNELS.has(inbox.channel))
       throw new BadRequestException(
         'Los flujos solo funcionan en WhatsApp, Messenger, Instagram y el chat web.',
@@ -4288,10 +4313,6 @@ export class ChatsService {
       throw new BadRequestException(
         `El flujo «${flow.name}» no está activo. Actívalo antes de iniciarlo.`,
       );
-    const entry = {
-      ...cleanStartVariables(opts.variables),
-      trigger_type: opts.source,
-    };
     const who =
       opts.source === 'manual' && opts.performedByName
         ? `por ${opts.performedByName}`
@@ -4301,6 +4322,11 @@ export class ChatsService {
       conversation.id,
       inbox.channel,
     );
+    const entry = {
+      ...cleanStartVariables(opts.variables),
+      trigger_type: opts.source,
+      window_status: windowOpen ? 'open' : 'closed',
+    };
     if (!windowOpen) {
       if (inbox.channel !== 'whatsapp')
         throw new BadRequestException(
@@ -4386,7 +4412,7 @@ export class ChatsService {
         inbox.tenantId,
       );
       await this.applyFlowResult(inbox, fresh, fresh, result, {
-        startInfo: { source: opts.source, ref: opts.performedBy ?? null },
+        startInfo: { source: opts.source, ref: opts.startRef ?? opts.performedBy ?? null },
       });
       started = true;
     });
@@ -4666,14 +4692,61 @@ export class ChatsService {
   }
 
   /** Persiste el estado del flujo, aplica sus efectos y envía sus mensajes. */
+  /** Publica el turno para quien sigue el flujo en vivo en el editor (si hay alguien). */
+  private emitFlowTrace(
+    conversationId: string,
+    result: FlowRunResult,
+    opts: { startInfo?: FlowStartInfo | null; input?: string | null },
+  ) {
+    try {
+      if (!this.chatsGateway.hasFlowWatchers(conversationId)) return;
+      const steps = result.trace ?? [];
+      this.chatsGateway.emitFlowTrace(conversationId, {
+        conversationId,
+        at: new Date().toISOString(),
+        input: opts.input ?? null,
+        source: opts.startInfo?.source ?? null,
+        steps,
+        messages: result.messages.map((m) => ({
+          nodeId: m.source?.nodeId ?? null,
+          text: m.text,
+          buttons: (m.buttons ?? []).map((b) => b.title),
+        })),
+        variables: result.variables,
+        waiting: result.state
+          ? {
+              flowId: result.state.flowId,
+              nodeId: result.state.nodeId,
+              waitingFor: result.state.waitingFor,
+            }
+          : null,
+        ended: !result.state,
+        effects: {
+          handoff: result.effects.handoff,
+          resolve: result.effects.resolve,
+          labelsAdded: result.effects.addLabelIds.length,
+          labelsRemoved: result.effects.removeLabelIds.length,
+          templates: result.effects.templateSends.map((t) => t.templateName),
+        },
+      });
+    } catch {
+      // El seguimiento nunca debe afectar a la conversación.
+    }
+  }
+
   private async applyFlowResult(
     inbox: Inbox,
     conversation: Conversation,
     conversationRef: any,
     result: FlowRunResult,
-    opts: { suppressMessages?: boolean; startInfo?: FlowStartInfo | null } = {},
+    opts: {
+      suppressMessages?: boolean;
+      startInfo?: FlowStartInfo | null;
+      input?: string | null;
+    } = {},
   ): Promise<void> {
     const { effects } = result;
+    this.emitFlowTrace(conversation.id, result, opts);
     const previousToken = conversation.flowState?.token;
     conversation.flowState = result.state;
     conversation.flowVariables = result.variables;

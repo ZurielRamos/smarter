@@ -71,6 +71,7 @@ export function describeTriggers(t: FlowTriggers): string | null {
     else if (i.type === "new_conversation") parts.push("conversación nueva");
     else if (i.type === "template_reply") parts.push(i.templateName ? `plantilla ${i.templateName}` : "respuesta a plantilla");
     else if (i.type === "ad_click") parts.push("anuncio de Meta");
+    else if (i.type === "webhook") parts.push("webhook");
   }
   return parts.length ? parts.join(" · ") : null;
 }

@@ -61,6 +61,8 @@ export interface FlowNoMatch {
   maxRetries?: number;
   ai?: boolean;
   aiMode?: FlowAiMode;
+  /** Una nota de voz se transcribe y se interpreta como texto (consume créditos) */
+  transcribeAudio?: boolean;
 }
 
 export type FlowNodeType =
@@ -118,6 +120,9 @@ export interface FlowAgentConfig {
   botId?: string;
   instructions?: string;
   firstMessage?: string;
+  /** Encabezado y pie del primer mensaje (solo con primer mensaje) */
+  firstHeader?: string;
+  firstFooter?: string;
   /** Mensaje al cumplir el objetivo: la IA lo escribe (predeterminado), uno fijo o ninguno. */
   closing?: "ai" | "fixed" | "none";
   closingMessage?: string;
@@ -420,7 +425,7 @@ export interface FlowEdgeModel {
 
 // ─── Disparadores (espejo de backend: conversation-flow.entity.ts y flow-triggers.util.ts) ───
 export type FlowKeywordMatch = "exact" | "contains" | "starts_with" | "regex";
-export type FlowTriggerType = "keyword" | "new_conversation" | "template_reply" | "ad_click";
+export type FlowTriggerType = "keyword" | "new_conversation" | "template_reply" | "ad_click" | "webhook";
 export interface FlowTrigger {
   id: string;
   type: FlowTriggerType;
@@ -436,6 +441,10 @@ export interface FlowTrigger {
   /** ad_click: vacío = cualquier anuncio */
   adIds?: string[];
   headlineContains?: string;
+  /** keyword: también inicia con una nota de voz transcrita (consume créditos) */
+  transcribeAudio?: boolean;
+  /** webhook: plantilla que se envía con la ventana de 24 h cerrada; el flujo sigue cuando responde. Params admiten {{clave}} */
+  closedTemplate?: { name: string; language?: string; params?: string[] };
 }
 export interface FlowTriggerSchedule {
   mode: "inside" | "outside";
@@ -470,6 +479,7 @@ export const TRIGGER_LABELS: Record<FlowTriggerType, string> = {
   new_conversation: "Conversación nueva",
   template_reply: "Respuesta a plantilla",
   ad_click: "Anuncio de Meta",
+  webhook: "Webhook",
 };
 /** Nombres de los orígenes registrados en flow_starts. */
 export const START_SOURCE_LABELS: Record<string, string> = {
@@ -479,6 +489,7 @@ export const START_SOURCE_LABELS: Record<string, string> = {
   manual: "Desde el chat",
   automation: "Automatización",
   api: "API",
+  webhook: "Webhook",
 };
 
 export type FlowStatus = "draft" | "active" | "inactive";

@@ -274,10 +274,16 @@ export const FLOW_SPECIAL_VARIABLES: {
       'Por qué el último nodo Generación IA salió por «Si falla» (vacío si funcionó)',
   },
   {
+    key: 'window_status',
+    label: 'Ventana de 24 h al iniciar',
+    description:
+      'open si el contacto podía recibir mensajes libres al iniciar el flujo; closed si hubo que enviar una plantilla y el flujo empezó con su respuesta',
+  },
+  {
     key: 'trigger_type',
     label: 'Cómo inició el flujo',
     description:
-      'keyword, new_conversation, template_reply, ad_click, campaign, manual, automation o api',
+      'keyword, new_conversation, template_reply, ad_click, webhook, campaign, manual, automation o api',
   },
   {
     key: 'trigger_keyword',

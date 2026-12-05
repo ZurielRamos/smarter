@@ -16,6 +16,7 @@ import { ApiTokenGuard } from '../auth/api-token.guard';
 import { Tenant } from '../tenants/tenant.entity';
 import { TenantRole, isAdminRole } from '../users/enums/tenant-role.enum';
 import { ConversationFlowsService } from '../conversation-flows/conversation-flows.service';
+import { normalizeTriggers } from '../conversation-flows/flow-triggers.util';
 import { ChatsService, FlowStartTemplate } from './chats.service';
 
 /**
@@ -104,6 +105,84 @@ export class ApiFlowsController {
       variables: body?.variables,
       template: body?.template ?? null,
       performedBy: req.user?.id ?? null,
+    });
+  }
+
+  /**
+   * POST /api/v1/:slug/flows/:flowId/webhook
+   * Disparador «Webhook» del flujo. Autenticación: el token de API del usuario
+   * (x-api-token), que debe ser administrador de la cuenta. El flujo debe estar
+   * activo y tener un disparador Webhook.
+   *
+   * Destinatario: `conversationId`, o `inboxId` con `recordId` o `phone`
+   * (`inboxId` es opcional si el disparador tiene una sola bandeja).
+   *
+   * Dos caminos según la ventana de 24 h:
+   *  - abierta: el flujo empieza ya (`window_status` = open).
+   *  - cerrada: se envía la plantilla del disparador (o `template` de la
+   *    petición) y el flujo empieza cuando el contacto responde
+   *    (`window_status` = closed).
+   */
+  @Post(':flowId/webhook')
+  async webhook(
+    @Req() req: any,
+    @Param('slug') slug: string,
+    @Param('flowId') flowId: string,
+    @Body()
+    body: {
+      conversationId?: string;
+      inboxId?: string;
+      recordId?: string;
+      phone?: string;
+      variables?: Record<string, string>;
+      template?: FlowStartTemplate | null;
+    },
+  ) {
+    const { tenantId, role } = await this.resolveTenant(req.user, slug);
+    if (!isAdminRole(role))
+      throw new ForbiddenException(
+        'Necesitas permisos de administrador para iniciar flujos.',
+      );
+    const flow = await this.flowsService.loadForTenant(tenantId, flowId);
+    const triggers = flow ? normalizeTriggers(flow.triggers) : null;
+    const trigger = triggers?.items.find((i) => i.type === 'webhook');
+    if (!flow || !triggers || triggers.subflowOnly || !trigger)
+      throw new NotFoundException(
+        'El flujo no existe o no tiene un disparador Webhook',
+      );
+    const allowed = triggers.inboxIds;
+    let inboxId = body?.inboxId;
+    if (!inboxId && allowed.length === 1) inboxId = allowed[0];
+    const conversationId =
+      await this.chatsService.resolveConversationForFlowStart(tenantId, {
+        conversationId: body?.conversationId,
+        inboxId,
+        recordId: body?.recordId,
+        phone: body?.phone,
+      });
+    // Plantilla del camino «ventana cerrada»: la de la petición o la del disparador.
+    const values: Record<string, string> = {
+      ...Object.fromEntries(
+        Object.entries(body?.variables ?? {}).map(([k, v]) => [k, String(v)]),
+      ),
+      ...(body?.phone ? { phone: String(body.phone) } : {}),
+    };
+    const fromTrigger: FlowStartTemplate | null = trigger.closedTemplate
+      ? {
+          name: trigger.closedTemplate.name,
+          language: trigger.closedTemplate.language,
+          params: (trigger.closedTemplate.params ?? []).map((p) =>
+            p.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => values[k] ?? ''),
+          ),
+        }
+      : null;
+    return this.chatsService.startFlowInConversation(conversationId, flowId, {
+      source: 'webhook',
+      variables: body?.variables,
+      template: body?.template?.name ? body.template : fromTrigger,
+      performedBy: req.user?.id ?? null,
+      startRef: trigger.id,
+      allowedInboxIds: allowed,
     });
   }
 }

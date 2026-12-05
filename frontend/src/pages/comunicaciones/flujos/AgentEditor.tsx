@@ -6,10 +6,10 @@ import { FlowSelect, type SelectOption } from "./FlowSelect";
 import { Toggle } from "./Toggle";
 import { ReplaceToggle } from "./ReplaceToggle";
 import { AiModePicker } from "./AiModePicker";
-import { VariableTextarea } from "./VariableField";
+import { VariableInput, VariableTextarea } from "./VariableField";
 import { VARIABLE_GROUP_LABELS, type VariableOption } from "./variables";
 import { AGENT_DEFAULT_TURNS, AGENT_MAX_COLLECT, AGENT_MAX_OUTCOMES, AGENT_MAX_TURNS } from "./agent";
-import { flowsApi, shortId, type FlowAgentConfig, type FlowAgentOutcome, type FlowNodeData } from "./types";
+import { MAX_HEADER_FOOTER, flowsApi, shortId, type FlowAgentConfig, type FlowAgentOutcome, type FlowNodeData } from "./types";
 
 const inputClass =
   "w-full px-3 py-2 rounded-lg border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-brand-300 focus:ring-1 focus:ring-brand-200";
@@ -166,6 +166,47 @@ export function AgentEditor({ nodeId, data, set, options, tenantId }: Props) {
           />
           <p className={hintClass}>Si lo dejas vacío, la IA escribe el saludo según el objetivo.</p>
         </div>
+        {agent.firstMessage?.trim() && (
+          <>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className={labelClass.replace(" mb-1", "")} htmlFor={`${nodeId}-first-header`}>
+                  Encabezado <span className="text-muted-foreground font-normal">(opcional)</span>
+                </label>
+                <span className="text-[10px] text-muted-foreground">
+                  {(agent.firstHeader || "").length}/{MAX_HEADER_FOOTER}
+                </span>
+              </div>
+              <VariableInput
+                id={`${nodeId}-first-header`}
+                value={agent.firstHeader || ""}
+                maxLength={MAX_HEADER_FOOTER}
+                onChange={(v) => setAgent({ firstHeader: v || undefined })}
+                placeholder="Soporte Inkttex"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className={labelClass.replace(" mb-1", "")} htmlFor={`${nodeId}-first-footer`}>
+                  Pie de mensaje <span className="text-muted-foreground font-normal">(opcional)</span>
+                </label>
+                <span className="text-[10px] text-muted-foreground">
+                  {(agent.firstFooter || "").length}/{MAX_HEADER_FOOTER}
+                </span>
+              </div>
+              <VariableInput
+                id={`${nodeId}-first-footer`}
+                value={agent.firstFooter || ""}
+                maxLength={MAX_HEADER_FOOTER}
+                onChange={(v) => setAgent({ firstFooter: v || undefined })}
+                placeholder="Responde cuando quieras"
+                className={inputClass}
+              />
+              <p className={hintClass}>Acompañan solo al primer mensaje escrito por ti, no a las respuestas de la IA.</p>
+            </div>
+          </>
+        )}
       </Section>
 
       <Section title="Al cumplir el objetivo">

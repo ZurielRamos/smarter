@@ -25,6 +25,7 @@ export const TRIGGER_TYPES: ReadonlySet<FlowTriggerType> = new Set([
   'new_conversation',
   'template_reply',
   'ad_click',
+  'webhook',
 ]);
 const KEYWORD_MATCHES: ReadonlySet<FlowKeywordMatch> = new Set([
   'exact',
@@ -50,7 +51,8 @@ export type FlowStartSource =
   FlowTriggerType | 'campaign' | 'subflow' | FlowDirectStartSource;
 
 /** Orígenes de un inicio explícito: desde el chat, una automatización o la API. */
-export type FlowDirectStartSource = 'manual' | 'automation' | 'api';
+export type FlowDirectStartSource =
+  'manual' | 'automation' | 'api' | 'webhook';
 
 const str = (v: unknown, max: number) =>
   String(v ?? '')
@@ -93,6 +95,7 @@ function cleanTrigger(raw: unknown, index: number): FlowTrigger | null {
         ...(Array.isArray(t.exclude) && t.exclude.length
           ? { exclude: strList(t.exclude, MAX_KEYWORDS, 100) }
           : {}),
+        ...(t.transcribeAudio === true ? { transcribeAudio: true } : {}),
       };
     case 'new_conversation':
       return { id, type };
@@ -121,9 +124,27 @@ function cleanTrigger(raw: unknown, index: number): FlowTrigger | null {
           ? { headlineContains: str(t.headlineContains, 200) }
           : {}),
       };
+    case 'webhook': {
+      const name = str(t.closedTemplate && (t.closedTemplate as any).name, 512);
+      const ct = (t.closedTemplate ?? {}) as Record<string, unknown>;
+      return {
+        id,
+        type,
+        ...(name
+          ? {
+              closedTemplate: {
+                name,
+                language: str(ct.language, 16) || 'es',
+                params: (Array.isArray(ct.params) ? ct.params : [])
+                  .slice(0, 20)
+                  .map((p) => str(p, 1000)),
+              },
+            }
+          : {}),
+      };
+    }
   }
 }
-
 function cleanSchedule(raw: unknown): FlowTriggerSchedule | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as Record<string, unknown>;

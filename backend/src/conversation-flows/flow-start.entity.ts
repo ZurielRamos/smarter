@@ -36,7 +36,7 @@ export class FlowStart {
   @Column({ name: 'record_id', type: 'uuid', nullable: true })
   recordId: string | null;
 
-  /** keyword | new_conversation | template_reply | ad_click | campaign | subflow | manual */
+  /** keyword | new_conversation | template_reply | ad_click | webhook | campaign | subflow | manual */
   @Column({ name: 'source', type: 'varchar', length: 24 })
   source: string;
 

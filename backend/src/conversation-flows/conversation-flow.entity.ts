@@ -93,6 +93,8 @@ export interface FlowNoMatch {
   /** Interpretar con IA lo que escribió para ver si corresponde a una opción */
   ai?: boolean;
   aiMode?: FlowAiMode;
+  /** Si responde con una nota de voz, se transcribe y se interpreta como texto (consume créditos) */
+  transcribeAudio?: boolean;
 }
 
 /** Cómo mostrar más de 3 botones de respuesta cuando el encabezado es un archivo. */
@@ -185,6 +187,9 @@ export interface FlowAgentConfig {
   instructions?: string;
   /** Primer mensaje al entrar; vacío = lo escribe la IA */
   firstMessage?: string;
+  /** Encabezado y pie del primer mensaje (solo con `firstMessage`; máx. 60 caracteres) */
+  firstHeader?: string;
+  firstFooter?: string;
   /**
    * Mensaje al cumplir el objetivo (salir por un resultado): 'ai' lo escribe la
    * IA (predeterminado), 'fixed' envía `closingMessage`, 'none' no envía nada y
@@ -604,7 +609,7 @@ export interface FlowEdge {
 export type FlowKeywordMatch = 'exact' | 'contains' | 'starts_with' | 'regex';
 
 export type FlowTriggerType =
-  'keyword' | 'new_conversation' | 'template_reply' | 'ad_click';
+  'keyword' | 'new_conversation' | 'template_reply' | 'ad_click' | 'webhook';
 
 /** Un disparador del flujo. Un flujo puede tener varios. */
 export interface FlowTrigger {
@@ -624,10 +629,18 @@ export interface FlowTrigger {
   anyReply?: boolean;
   /** template_reply: horas desde el envío en las que la respuesta cuenta (1–720) */
   withinHours?: number;
+  /** keyword: también inicia con una nota de voz, transcrita a texto (consume créditos) */
+  transcribeAudio?: boolean;
   /** ad_click: ids de anuncio (source_id de Meta); vacío = cualquier anuncio */
   adIds?: string[];
   /** ad_click: el titular del anuncio contiene este texto */
   headlineContains?: string;
+  /**
+   * webhook: plantilla que se envía cuando el contacto está fuera de la
+   * ventana de 24 h (el flujo sigue cuando responde). Los params admiten
+   * {{clave}} con las variables de la petición.
+   */
+  closedTemplate?: { name: string; language?: string; params?: string[] };
 }
 
 /** Ventana horaria en la que el flujo se puede iniciar (zona de los flujos). */

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Megaphone, MessageSquarePlus, Plus, Reply, Tag, Trash2, X, Zap } from "lucide-react";
+import { Copy, Megaphone, MessageSquarePlus, Plus, Reply, Tag, Trash2, Webhook, X, Zap } from "lucide-react";
+import { useParams } from "react-router-dom";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   START_SOURCE_LABELS,
@@ -42,6 +44,7 @@ const TRIGGER_ICONS: Record<FlowTriggerType, ReactNode> = {
   new_conversation: <MessageSquarePlus className="h-3.5 w-3.5" />,
   template_reply: <Reply className="h-3.5 w-3.5" />,
   ad_click: <Megaphone className="h-3.5 w-3.5" />,
+  webhook: <Webhook className="h-3.5 w-3.5" />,
 };
 
 const TRIGGER_HINTS: Record<FlowTriggerType, string> = {
@@ -49,6 +52,7 @@ const TRIGGER_HINTS: Record<FlowTriggerType, string> = {
   new_conversation: "Primer mensaje de una conversación nueva.",
   template_reply: "El contacto responde a una plantilla de WhatsApp.",
   ad_click: "El contacto llega desde un anuncio Click-to-WhatsApp.",
+  webhook: "Un sistema externo inserta a un contacto en el flujo.",
 };
 
 const MAX_TRIGGERS = 20;
@@ -63,7 +67,7 @@ const hintClass = "text-[11px] text-muted-foreground mt-1";
 interface WaTemplate {
   name: string;
   language: string;
-  components: { type: string; buttons?: { type: string; text?: string }[] }[];
+  components: { type: string; text?: string; buttons?: { type: string; text?: string }[] }[];
 }
 
 interface TriggersModalProps {
@@ -125,7 +129,7 @@ export function TriggersModal({
         .map((i) => i.id),
     [inboxes, draft.inboxIds],
   );
-  const needsTemplates = draft.items.some((i) => i.type === "template_reply");
+  const needsTemplates = draft.items.some((i) => i.type === "template_reply" || i.type === "webhook");
 
   // Plantillas aprobadas de las bandejas de WhatsApp donde aplica el flujo.
   useEffect(() => {
@@ -234,6 +238,15 @@ export function TriggersModal({
                   />
                 )}
                 {item.type === "ad_click" && <AdFields item={item} onChange={(p) => patchItem(item.id, p)} />}
+                {item.type === "webhook" && (
+                  <WebhookFields
+                    item={item}
+                    flowId={flowId}
+                    templates={templates}
+                    hasWhatsApp={waInboxIds.length > 0}
+                    onChange={(p) => patchItem(item.id, p)}
+                  />
+                )}
                 {triggerIssue(item) && <p className="text-[11px] text-red-600 dark:text-red-400">{triggerIssue(item)}</p>}
               </TriggerCard>
             ))}
@@ -569,6 +582,12 @@ function KeywordFields({ item, onChange }: { item: FlowTrigger; onChange: (p: Pa
           />
         </div>
       </div>
+      <Toggle
+        checked={!!item.transcribeAudio}
+        onChange={(v) => onChange({ transcribeAudio: v || undefined })}
+        label="Entender notas de voz"
+        description="Si el contacto envía un audio, se transcribe y se compara con estas palabras. Consume créditos de IA por cada audio que llegue a una bandeja de este flujo."
+      />
     </>
   );
 }
@@ -732,6 +751,136 @@ function AdFields({ item, onChange }: { item: FlowTrigger; onChange: (p: Partial
         Sin filtros, cualquier anuncio Click-to-WhatsApp inicia el flujo. El id es el del anuncio en el Administrador de
         anuncios de Meta. Solo WhatsApp Cloud informa el anuncio de origen.
       </p>
+    </>
+  );
+}
+
+/** Cantidad de variables {{n}} del cuerpo de una plantilla. */
+function bodyParamCount(t: WaTemplate | undefined): number {
+  const text = t?.components.find((c) => c.type === "BODY")?.text ?? "";
+  const nums = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+  return nums.length ? Math.max(...nums) : 0;
+}
+
+/** Endpoint del webhook (autenticado con el token de API del usuario) y los dos caminos de inicio. */
+function WebhookFields({
+  item,
+  flowId,
+  templates,
+  hasWhatsApp,
+  onChange,
+}: {
+  item: FlowTrigger;
+  flowId: string;
+  templates: WaTemplate[] | null;
+  hasWhatsApp: boolean;
+  onChange: (p: Partial<FlowTrigger>) => void;
+}) {
+  const { slug } = useParams();
+  const base = (import.meta.env.VITE_API_URL as string | undefined) || "/api";
+  const origin = base.startsWith("http") ? base : `${window.location.origin}${base}`;
+  const url = `${origin}/v1/${slug}/flows/${flowId}/webhook`;
+  const example = `curl -X POST '${url}' \\
+  -H 'x-api-token: TU_TOKEN_DE_API' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"phone":"573001234567","variables":{"nombre":"Ana"}}'`;
+  const copy = async (text: string) => {
+    await navigator.clipboard.writeText(text);
+    toast.success("Copiado");
+  };
+  const ct = item.closedTemplate;
+  const selected = templates?.find((t) => t.name === ct?.name);
+  const count = bodyParamCount(selected);
+  const setTemplate = (name: string) => {
+    if (!name) return onChange({ closedTemplate: undefined });
+    const t = templates?.find((x) => x.name === name);
+    onChange({ closedTemplate: { name, language: t?.language ?? "es", params: Array(bodyParamCount(t)).fill("") } });
+  };
+  const setParam = (i: number, v: string) => {
+    if (!ct) return;
+    const params = Array.from({ length: count }, (_, k) => (k === i ? v : ct.params?.[k] ?? ""));
+    onChange({ closedTemplate: { ...ct, params } });
+  };
+  return (
+    <>
+      <div className="flex items-center gap-1.5">
+        <input
+          readOnly
+          value={`POST ${url}`}
+          aria-label="Endpoint del webhook"
+          className={cn(inputClass, "font-mono text-[10px]")}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <button type="button" aria-label="Copiar ejemplo cURL" onClick={() => copy(example)} className="p-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground">
+          <Copy className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Se autentica con tu token de API (Perfil) en el encabezado <span className="font-mono">x-api-token</span>; debes ser
+        administrador de la cuenta. El cuerpo JSON indica el contacto con <span className="font-mono">phone</span>,{" "}
+        <span className="font-mono">recordId</span> o <span className="font-mono">conversationId</span> (con{" "}
+        <span className="font-mono">inboxId</span> si el flujo no tiene una sola bandeja). Lo que pongas en{" "}
+        <span className="font-mono">variables</span> queda disponible como {"{{clave}}"} en el flujo. Solo responde con el
+        flujo activo. No aplica horario, audiencia ni frecuencia.
+      </p>
+      <div className="rounded-lg border border-border p-2.5 space-y-2.5">
+        <p className="text-[11px] text-foreground">
+          <strong>Conversación libre</strong> (ventana de 24 h abierta): el flujo empieza de inmediato.
+        </p>
+        <p className="text-[11px] text-foreground">
+          <strong>Fuera de ventana</strong>: se envía la plantilla de abajo y el flujo empieza cuando el contacto responde. En
+          ambos casos la variable <span className="font-mono">{"{{window_status}}"}</span> vale{" "}
+          <span className="font-mono">open</span> o <span className="font-mono">closed</span>: úsala en un nodo Condición para
+          seguir un camino distinto.
+        </p>
+        {!hasWhatsApp && (
+          <p className="text-[11px] text-amber-600 dark:text-amber-400">
+            Ninguna de las bandejas seleccionadas es de WhatsApp Cloud: solo ahí se envían plantillas.
+          </p>
+        )}
+        <div>
+          <label className={labelClass} htmlFor={`${item.id}-ctpl`}>
+            Plantilla fuera de ventana
+          </label>
+          <FlowSelect
+            id={`${item.id}-ctpl`}
+            searchable
+            value={ct?.name ?? ""}
+            onChange={setTemplate}
+            placeholder={templates === null ? "Cargando plantillas…" : "Sin plantilla (indícala en la petición)"}
+            options={[
+              { value: "", label: "Sin plantilla (indícala en la petición)" },
+              ...(ct?.name && !templates?.some((t) => t.name === ct.name)
+                ? [{ value: ct.name, label: ct.name, hint: "no encontrada" }]
+                : []),
+              ...(templates ?? []).map((t) => ({ value: t.name, label: t.name, hint: t.language })),
+            ]}
+          />
+          <p className={hintClass}>
+            Sin plantilla, si la ventana está cerrada la petición debe traer <span className="font-mono">template</span>; si no,
+            se rechaza.
+          </p>
+        </div>
+        {ct && count > 0 && (
+          <div className="space-y-1.5">
+            {Array.from({ length: count }, (_, i) => (
+              <div key={i}>
+                <label className={labelClass} htmlFor={`${item.id}-p${i}`}>
+                  Variable {`{{${i + 1}}}`} de la plantilla
+                </label>
+                <input
+                  id={`${item.id}-p${i}`}
+                  value={ct.params?.[i] ?? ""}
+                  onChange={(e) => setParam(i, e.target.value.slice(0, 1000))}
+                  placeholder="{{nombre}} o un texto fijo"
+                  className={inputClass}
+                />
+              </div>
+            ))}
+            <p className={hintClass}>{"{{clave}}"} se rellena con las variables de la petición.</p>
+          </div>
+        )}
+      </div>
     </>
   );
 }

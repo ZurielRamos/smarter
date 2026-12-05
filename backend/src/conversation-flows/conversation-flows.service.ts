@@ -80,7 +80,7 @@ import { Campaign } from '../campaigns/campaign.entity';
 
 /** Lo que pasó en la conversación y puede iniciar un flujo. */
 export type FlowTriggerEvent =
-  | { kind: 'keyword'; text: string }
+  | { kind: 'keyword'; text: string; viaAudio?: boolean }
   | { kind: 'new_conversation' }
   | { kind: 'template_reply'; reply: TemplateReplyInfo }
   | { kind: 'ad_click'; ad: AdReferralInfo };
@@ -502,6 +502,33 @@ export class ConversationFlowsService {
     );
   }
 
+  /**
+   * Un flujo activo de la bandeja con una palabra clave que acepta notas de voz
+   * (para saber si vale la pena transcribir). null si no hay ninguno.
+   */
+  async voiceKeywordFlowId(
+    tenantId: string,
+    inboxId: string,
+  ): Promise<string | null> {
+    const flows = await this.flowRepo.find({
+      where: { tenantId, status: 'active' },
+      select: { id: true, triggers: true },
+    });
+    for (const flow of flows) {
+      const t = normalizeTriggers(flow.triggers);
+      if (t.subflowOnly) continue;
+      if (t.inboxIds.length && !t.inboxIds.includes(inboxId)) continue;
+      if (
+        t.items.some(
+          (i) =>
+            i.type === 'keyword' && i.transcribeAudio && i.keywords?.length,
+        )
+      )
+        return flow.id;
+    }
+    return null;
+  }
+
   private matchEvent(
     triggers: FlowTriggers,
     event: FlowTriggerEvent,
@@ -511,6 +538,8 @@ export class ConversationFlowsService {
       if (trigger.type !== event.kind) continue;
       switch (event.kind) {
         case 'keyword': {
+          // Una nota de voz transcrita solo cuenta para los disparadores que lo piden.
+          if (event.viaAudio && !trigger.transcribeAudio) break;
           const keyword = matchKeyword(trigger, event.text);
           if (keyword !== null)
             return {
@@ -1354,7 +1383,13 @@ export class ConversationFlowsService {
     const instructions = String(a.instructions || '').trim();
     if (instructions) out.instructions = instructions.slice(0, 4000);
     const first = String(a.firstMessage || '').trim();
-    if (first) out.firstMessage = first.slice(0, 2000);
+    if (first) {
+      out.firstMessage = first.slice(0, 2000);
+      const header = String(a.firstHeader || '').trim().slice(0, 60);
+      const footer = String(a.firstFooter || '').trim().slice(0, 60);
+      if (header) out.firstHeader = header;
+      if (footer) out.firstFooter = footer;
+    }
     if (a.closing === 'fixed' || a.closing === 'none') {
       out.closing = a.closing;
       const closingMessage = String(a.closingMessage || '').trim();
@@ -1676,6 +1711,7 @@ export class ConversationFlowsService {
         MAX_NO_MATCH_RETRIES,
       );
     if (r.ai === true) out.ai = true;
+    if (r.transcribeAudio === true) out.transcribeAudio = true;
     if (AI_MODES.has(r.aiMode as string))
       out.aiMode = r.aiMode as FlowNoMatch['aiMode'];
     return Object.keys(out).length ? out : undefined;

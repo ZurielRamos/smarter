@@ -201,3 +201,25 @@ describe('frequencySince', () => {
     ).toBe('2025-01-08T15:00:00.000Z');
   });
 });
+
+describe('disparador webhook', () => {
+  it('conserva la plantilla de ventana cerrada y completa los datos', () => {
+    const t = normalizeTriggers({
+      version: 2,
+      items: [
+        {
+          id: 'w1',
+          type: 'webhook',
+          closedTemplate: { name: 'oferta', params: ['{{nombre}}'] },
+        },
+        { id: 'w2', type: 'webhook', closedTemplate: { name: '' } },
+      ],
+    });
+    expect(t.items[0].closedTemplate).toEqual({
+      name: 'oferta',
+      language: 'es',
+      params: ['{{nombre}}'],
+    });
+    expect(t.items[1]).toEqual({ id: 'w2', type: 'webhook' });
+  });
+});

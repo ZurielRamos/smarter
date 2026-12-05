@@ -70,6 +70,7 @@ describe('startFlowInConversation', () => {
       previa: '1',
       pedido: 'A-1',
       trigger_type: 'manual',
+      window_status: 'open',
     });
     expect(svc.applyFlowResult.mock.calls[0][4]).toEqual({
       startInfo: { source: 'manual', ref: 'user1' },
@@ -126,6 +127,7 @@ describe('startFlowInConversation', () => {
       previa: '1',
       pedido: 'A-1',
       trigger_type: 'automation',
+      window_status: 'closed',
     });
     expect(svc.conversationFlowEngine.start).not.toHaveBeenCalled();
   });

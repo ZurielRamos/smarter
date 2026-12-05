@@ -10,11 +10,12 @@ import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
 import { AuthService } from '../auth/auth.service';
 import { ConversationAccessService } from './conversation-access';
+import { isAdminRole } from '../users/enums/tenant-role.enum';
 
 type SocketUser = {
   id: string;
   isSuperAdmin?: boolean;
-  tenantRoles?: Array<{ tenantId: string }>;
+  tenantRoles?: Array<{ tenantId: string; role?: string }>;
 };
 
 @WebSocketGateway({
@@ -97,6 +98,36 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     client.join(`conversation:${conversationId}`);
   }
 
+  /**
+   * Seguimiento en vivo de un flujo (editor): solo administradores de la
+   * cuenta, porque el evento incluye las variables de la conversación.
+   * Responde (ack) con el estado actual.
+   */
+  @SubscribeMessage('watch_flow')
+  async handleWatchFlow(client: Socket, conversationId: string) {
+    const user = client.data.user as SocketUser | undefined;
+    if (!user || typeof conversationId !== 'string')
+      return { ok: false, error: 'No autorizado' };
+    const tenantId = await this.conversationAccess.getTenantId(conversationId);
+    const allowed =
+      !!tenantId &&
+      (user.isSuperAdmin ||
+        !!user.tenantRoles?.some(
+          (tr) => tr.tenantId === tenantId && isAdminRole(tr.role),
+        ));
+    if (!allowed) return { ok: false, error: 'No autorizado' };
+    client.join(`flowtrace:${conversationId}`);
+    return {
+      ok: true,
+      snapshot: await this.conversationAccess.getFlowSnapshot(conversationId),
+    };
+  }
+
+  @SubscribeMessage('unwatch_flow')
+  handleUnwatchFlow(client: Socket, conversationId: string) {
+    client.leave(`flowtrace:${conversationId}`);
+  }
+
   @SubscribeMessage('leave_conversation')
   handleLeaveConversation(client: Socket, conversationId: string) {
     client.leave(`conversation:${conversationId}`);
@@ -118,6 +149,18 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   /** Notify about message status updates */
   emitMessageStatus(conversationId: string, messageId: string, status: string) {
     this.server.to(`conversation:${conversationId}`).emit('message_status', { messageId, status });
+  }
+
+  /** ¿Alguien sigue en vivo el flujo de esta conversación? */
+  hasFlowWatchers(conversationId: string): boolean {
+    return !!this.server?.sockets?.adapter?.rooms?.get(
+      `flowtrace:${conversationId}`,
+    )?.size;
+  }
+
+  /** Turno de un flujo, para el seguimiento en vivo del editor */
+  emitFlowTrace(conversationId: string, payload: unknown) {
+    this.server.to(`flowtrace:${conversationId}`).emit('flow_trace', payload);
   }
 
   /** Notify about typing indicators */

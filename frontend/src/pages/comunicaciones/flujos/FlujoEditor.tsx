@@ -28,6 +28,7 @@ import {
   Minimize2,
   Pause,
   Play,
+  Radio,
   Save,
   TextCursorInput,
   Trash2,
@@ -49,6 +50,7 @@ import { NodeInspector } from "./NodeInspector";
 import { nodeDisplayName } from "./nodeNames";
 import { PATH_SPECIALS, computeScopes } from "./flowScope";
 import { TriggersModal } from "./TriggersModal";
+import { EMPTY_LIVE, LiveFollowPanel, type LiveState } from "./LiveFollowPanel";
 import { hasAutoTriggers, normalizeTriggers } from "./triggers";
 import {
   flowsApi,
@@ -248,6 +250,30 @@ function FlujoEditorInner() {
   const [inboxes, setInboxes] = useState<InboxOption[]>([]);
   const [linkTracking, setLinkTracking] = useState<boolean | null>(null);
   const [showTriggers, setShowTriggers] = useState(false);
+  // Seguimiento en vivo de un contacto: el panel publica el recorrido y el canvas lo dibuja.
+  const [showLive, setShowLive] = useState(false);
+  const [live, setLive] = useState<LiveState>(EMPTY_LIVE);
+  const liveNodes = useMemo(() => {
+    if (!showLive || (!live.visited.length && !live.current)) return nodes;
+    const visited = new Set(live.visited);
+    return nodes.map((n) => {
+      const cls =
+        n.id === live.current
+          ? "[&>div]:!border-amber-400 [&>div]:ring-4 [&>div]:ring-amber-300/60"
+          : visited.has(n.id)
+            ? "[&>div]:!border-emerald-400 [&>div]:ring-2 [&>div]:ring-emerald-300/50"
+            : "";
+      return cls ? { ...n, className: cls } : n;
+    });
+  }, [nodes, live, showLive]);
+  const liveEdges = useMemo(() => {
+    if (!showLive || !live.hops.length) return edges;
+    return edges.map((e) =>
+      live.hops.some(([a, b]) => a === e.source && b === e.target)
+        ? { ...e, animated: true, style: { ...e.style, stroke: "#10b981", strokeWidth: 3 } }
+        : e,
+    );
+  }, [edges, live, showLive]);
   const [showDelete, setShowDelete] = useState(false);
   // Pantalla completa: el editor cubre toda la ventana (sin menú ni lista de flujos).
   const [fullscreen, setFullscreen] = useState(false);
@@ -680,6 +706,18 @@ function FlujoEditorInner() {
             </button>
             <button
               type="button"
+              onClick={() => setShowLive((v) => !v)}
+              aria-pressed={showLive}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors",
+                showLive ? "border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "border-border text-foreground hover:bg-muted",
+              )}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Seguir contacto
+            </button>
+            <button
+              type="button"
               onClick={() => setShowTriggers(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium text-foreground hover:bg-muted transition-colors"
             >
@@ -737,8 +775,8 @@ function FlujoEditorInner() {
             </div>
 
             <ReactFlow
-              nodes={nodes}
-              edges={edges}
+              nodes={liveNodes}
+              edges={liveEdges}
               nodeTypes={nodeTypes}
               onNodesChange={handleNodesChange}
               onEdgesChange={handleEdgesChange}
@@ -759,6 +797,16 @@ function FlujoEditorInner() {
             </ReactFlow>
           </div>
 
+          {showLive && tenantId && (
+            <LiveFollowPanel
+              tenantId={tenantId}
+              flowId={flow.id}
+              flowStatus={status}
+              nodeLabel={(id) => nodeDisplayName(nodes.find((n) => n.id === id) as never)}
+              onLive={setLive}
+              onClose={() => setShowLive(false)}
+            />
+          )}
           {selectedNode && (
            <FlowVariablesContext.Provider value={scopedOptions}>
             <NodeInspector
