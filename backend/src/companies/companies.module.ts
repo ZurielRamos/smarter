@@ -12,6 +12,7 @@ import { EtlModule } from '../etl/etl.module';
 import { ImportJob } from '../etl/entities/import-job.entity';
 import { ImportError } from '../etl/entities/import-error.entity';
 import { CompaniesController } from './companies.controller';
+import { SurveySyncModule } from '../survey-sync/survey-sync.module';
 
 /**
  * Módulo Empresas: cadenas, sucursales y establecimientos de una cuenta, y su
@@ -21,7 +22,7 @@ import { CompaniesController } from './companies.controller';
  * AuditModule (global).
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([Organization, ContactOrganization, ClientRecord, Tenant, ImportJob, ImportError]), EtlModule],
+  imports: [TypeOrmModule.forFeature([Organization, ContactOrganization, ClientRecord, Tenant, ImportJob, ImportError]), EtlModule, SurveySyncModule],
   controllers: [CompaniesController, CompaniesImportController],
   providers: [CompaniesService, CompaniesBulkService, CompaniesImportService],
 })

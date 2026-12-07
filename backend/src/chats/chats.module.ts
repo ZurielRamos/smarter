@@ -1,4 +1,4 @@
-import { ReclutamientoModule } from '../reclutamiento/reclutamiento.module';
+
 import { RecordsModule } from '../records/records.module';
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -64,7 +64,7 @@ import { ApiFlowsController } from './api-flows.controller';
     WhatsAppFlowsModule,
     ConversationFlowsModule,
     // Acciones de proyecto de los flujos (agregar a proyecto, cambiar estado).
-    ReclutamientoModule,
+
     // Listas de contactos (destinatarios de «Enviar plantilla»).
     RecordsModule,
   ],

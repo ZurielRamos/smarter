@@ -115,6 +115,14 @@ export class Survey {
   @Column({ name: 'response_count', type: 'integer', default: 0 })
   responseCount: number;
 
+  /**
+   * Proyecto de reclutamiento del que esta encuesta es el cuestionario. Se gestiona desde
+   * Reclutamiento (no aparece en Encuestas) y exige ese módulo y rol propietario o administrador.
+   */
+  @Index()
+  @Column({ name: 'recruitment_project_id', type: 'uuid', nullable: true })
+  recruitmentProjectId: string | null;
+
   // ---- Vínculo OPCIONAL con WhatsApp (solo si se publica como Flow de Meta) ----
 
   // ID del Flow en Meta una vez publicada como Flow de WhatsApp. Null = local.

@@ -1,4 +1,4 @@
-import { ALL_STATUSES, isRole } from '../reclutamiento/prospect-states';
+
 import {
   BadRequestException,
   Injectable,
@@ -155,9 +155,6 @@ const ACTION_TYPES = new Set<FlowAction['type']>([
   'update_contact',
   'handoff',
   'resolve',
-  'add_to_project',
-  'set_project_status',
-  'set_project_answers',
   'send_template',
 ]);
 const OPERATORS = new Set([
@@ -702,37 +699,8 @@ export class ConversationFlowsService {
               });
               continue;
             }
-            if (a.type === 'set_project_answers') {
-              // Lista blanca: qué pregunta o dato y su valor. Si ya no existe en el
-              // formulario del proyecto, se omite al aplicarla (y la nota lo dice).
-              const projectId = await this.cleanProjectId(a.projectId, flow.tenantId);
-              const seenItems = new Set<string>();
-              const answers = (Array.isArray(a.answers) ? a.answers : [])
-                .slice(0, 30)
-                .map((x: any) => ({ item: String(x?.item ?? '').trim(), value: String(x?.value ?? '').slice(0, 1000) }))
-                .filter((x) => /^(question|field):[a-z][a-z0-9_]{0,38}$/.test(x.item) && !seenItems.has(x.item) && (seenItems.add(x.item), true));
-              actions.push({
-                type: 'set_project_answers',
-                projectId: projectId ?? '',
-                answers,
-                ...(a.onlyIfEmpty === true ? { onlyIfEmpty: true } : {}),
-              });
-              continue;
-            }
             if (a.type === 'send_template') {
               actions.push(await this.sanitizeSendTemplate(a, flow.tenantId));
-              continue;
-            }
-            if (a.type === 'add_to_project' || a.type === 'set_project_status') {
-              // El proyecto debe ser de la cuenta del flujo; si no, queda vacío (y la acción no hace nada).
-              const projectId = await this.cleanProjectId(a.projectId, flow.tenantId);
-              const status = ALL_STATUSES.has(String(a.status ?? '')) ? String(a.status) : undefined;
-              actions.push({
-                type: a.type,
-                projectId: projectId ?? '',
-                ...(a.type === 'add_to_project' && isRole(a.role) ? { role: a.role } : {}),
-                ...(status ? { status } : {}),
-              });
               continue;
             }
             actions.push({
@@ -1117,14 +1085,6 @@ export class ConversationFlowsService {
   }
 
   /** Claves de los campos personalizados del tenant (todos admiten escritura). */
-  /** Id de un proyecto de reclutamiento de la cuenta, o null. */
-  private async cleanProjectId(raw: unknown, tenantId: string): Promise<string | null> {
-    const id = String(raw ?? '').trim();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
-    const rows: unknown[] = await this.flowRepo.manager.query(`SELECT 1 FROM recruitment_projects WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);
-    return rows.length ? id : null;
-  }
-
   /**
    * «Enviar plantilla»: el canal debe ser un WhatsApp de la cuenta, y los
    * contactos o la lista elegidos, de la misma cuenta. Lo que no cumple queda
@@ -1469,6 +1429,7 @@ export class ConversationFlowsService {
       out.maxTurns = Math.min(Math.max(Math.floor(turns), 1), AGENT_MAX_TURNS);
     if (a.allowHandoff === false) out.allowHandoff = false;
     if (AI_MODES.has(a.mode as string)) out.mode = a.mode;
+    if (a.useProjectFaq === true) out.useProjectFaq = true;
     return out;
   }
 
@@ -1553,7 +1514,7 @@ export class ConversationFlowsService {
       ...(keys.length ? { keys } : {}),
       ...(c.allContact === true ? { allContact: true } : {}),
       ...(c.allVariables === true ? { allVariables: true } : {}),
-      ...(c.projects === true ? { projects: true } : {}),
+
     };
     if (g.creativity === 'precise' || g.creativity === 'creative')
       out.creativity = g.creativity;

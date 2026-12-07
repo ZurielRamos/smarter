@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Check, Mail, Phone } from "lucide-react";
-import type { LandingConfig, LandingSectionId } from "@/services/reclutamiento";
+import type { FaqItem, LandingConfig, LandingSectionId } from "@/services/reclutamiento";
 import { presetBackground } from "./heroPresets";
 import { getLandingIcon } from "./landingIcons";
 import { LANDING_MOTION_CSS, Reveal } from "./Reveal";
@@ -9,20 +9,16 @@ import { buildTheme, resolveDark, useSystemDark } from "./landingTheme";
 
 interface LandingViewProps {
   landing: LandingConfig;
+  /** Preguntas frecuentes del proyecto (la sección «faq» las muestra). */
+  faq: FaqItem[];
   /** Nombre de la cuenta reclutadora (`{{empresa}}`). */
   tenantName: string;
   /** Solo en la landing de un proyecto: su nombre público (`{{proyecto}}`). */
   projectName?: string;
-  /** Aviso bajo el botón principal cuando no se puede registrar nadie; por defecto, el de «solo por invitación». */
-  closedNote?: string;
   /** Nombre del encabezado; por defecto el de la cuenta (en un proyecto, el del proyecto). */
   headerName?: string;
   /** Logo de la cuenta, si la landing no define uno propio. */
   fallbackLogoUrl?: string | null;
-  /** Con el registro abierto el botón principal invita a registrarse; si no, a ingresar. */
-  registrationOpen: boolean;
-  onPrimary: () => void;
-  onLogin: () => void;
   /** Fuerza claro u oscuro (la vista previa del editor); si falta, manda la apariencia de la landing. */
   modeOverride?: "light" | "dark";
   /** Ocupa al menos toda la altura de la ventana (página pública). */
@@ -36,7 +32,7 @@ const isHttpUrl = (url: string) => /^https?:\/\//i.test(url);
  * editor. Todo el contenido es texto plano; nada se interpreta como HTML. Los
  * colores salen del tema derivado del color de marca y del modo claro u oscuro.
  */
-export function LandingView({ landing, tenantName, projectName, headerName, closedNote, fallbackLogoUrl, registrationOpen, onPrimary, onLogin, modeOverride, fullPage }: LandingViewProps) {
+export function LandingView({ landing, faq, tenantName, projectName, headerName, fallbackLogoUrl, modeOverride, fullPage }: LandingViewProps) {
   const { brand, content } = landing;
   const systemDark = useSystemDark();
   const dark = modeOverride ? modeOverride === "dark" : resolveDark(brand.appearance, systemDark);
@@ -54,7 +50,6 @@ export function LandingView({ landing, tenantName, projectName, headerName, clos
   const primaryButton = (label: string) => (
     <button
       type="button"
-      onClick={onPrimary}
       style={solid}
       className="lv-btn rounded-xl px-6 py-3 text-sm font-semibold shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
     >
@@ -121,23 +116,15 @@ export function LandingView({ landing, tenantName, projectName, headerName, clos
                 {onDark ? (
                   <button
                     type="button"
-                    onClick={onPrimary}
                     style={{ backgroundColor: "#ffffff", color: "#111827" }}
                     className="lv-btn rounded-xl px-6 py-3 text-sm font-semibold shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
                   >
-                    {registrationOpen ? h.ctaLabel || "Quiero registrarme" : "Ingresar al portal"}
+                    {h.ctaLabel || "Quiero postularme"}
                   </button>
                 ) : (
-                  primaryButton(registrationOpen ? h.ctaLabel || "Quiero registrarme" : "Ingresar al portal")
+                  primaryButton(h.ctaLabel || "Quiero postularme")
                 )}
               </Reveal>
-              {!registrationOpen && (
-                <Reveal delay={300}>
-                  <p className="mt-3 text-xs" style={{ color: softColor }}>
-                    {closedNote ?? "El acceso es solo por invitación."}
-                  </p>
-                </Reveal>
-              )}
             </div>
             {h.imageUrl && (
               <Reveal delay={200} x={24} scale={0.97}>
@@ -236,7 +223,7 @@ export function LandingView({ landing, tenantName, projectName, headerName, clos
       );
     },
     faq: () => {
-      const items = content.faq.items.filter((i) => i.question);
+      const items = faq.filter((i) => i.question);
       if (items.length === 0) return null;
       return (
         <section key="faq" style={sectionBase}>
@@ -272,11 +259,10 @@ export function LandingView({ landing, tenantName, projectName, headerName, clos
             <Reveal delay={200} scale={0.96}>
             <button
               type="button"
-              onClick={onPrimary}
-              style={{ backgroundColor: t.onPrimary, color: t.onPrimary === "#ffffff" ? t.primary : "#ffffff" }}
+                      style={{ backgroundColor: t.onPrimary, color: t.onPrimary === "#ffffff" ? t.primary : "#ffffff" }}
               className="lv-btn mt-6 rounded-xl px-6 py-3 text-sm font-semibold shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
             >
-              {registrationOpen ? c.buttonLabel || "Registrarme ahora" : "Ingresar al portal"}
+              {c.buttonLabel || "Postularme ahora"}
             </button>
             </Reveal>
           </div>
@@ -303,14 +289,6 @@ export function LandingView({ landing, tenantName, projectName, headerName, clos
               {shownName}
             </span>
           )}
-          <button
-            type="button"
-            onClick={onLogin}
-            className="lv-btn ml-auto rounded-lg px-3 py-1.5 text-xs font-medium"
-            style={{ border: `1px solid ${t.border}`, color: t.text, backgroundColor: t.surface }}
-          >
-            Ingresar
-          </button>
         </div>
       </header>
       {landing.sections.filter((s) => s.enabled).map((s) => sections[s.id]())}

@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
@@ -30,6 +30,7 @@ const PortalConfig = lazy(() => import("./pages/cursos/PortalConfig").then((m) =
 const CursoDetail = lazy(() => import("./pages/cursos/CursoDetail").then((m) => ({ default: m.CursoDetail })));
 const PublicCourse = lazy(() => import("./pages/cursos/PublicCourse").then((m) => ({ default: m.PublicCourse })));
 const AcademyPortal = lazy(() => import("./pages/cursos/AcademyPortal").then((m) => ({ default: m.AcademyPortal })));
+const OrgPortal = lazy(() => import("./pages/portal/OrgPortal").then((m) => ({ default: m.OrgPortal })));
 const EmpresasLayout = lazy(() => import("./pages/empresas/EmpresasLayout").then((m) => ({ default: m.EmpresasLayout })));
 const Empresas = lazy(() => import("./pages/empresas/Empresas").then((m) => ({ default: m.Empresas })));
 const ImportEmpresas = lazy(() => import("./pages/empresas/ImportEmpresas").then((m) => ({ default: m.ImportEmpresas })));
@@ -57,24 +58,15 @@ const Flujos = lazy(() => import("./pages/comunicaciones/Flujos").then((m) => ({
 const FlujoEmpty = lazy(() => import("./pages/comunicaciones/FlujoEmpty").then((m) => ({ default: m.FlujoEmpty })));
 const AutomatizacionesLayout = lazy(() => import("./pages/automatizaciones/AutomatizacionesLayout").then((m) => ({ default: m.AutomatizacionesLayout })));
 const Automatizaciones = lazy(() => import("./pages/automatizaciones/Automatizaciones").then((m) => ({ default: m.Automatizaciones })));
+const Proyecto = lazy(() => import("./pages/reclutamiento/Proyecto").then((m) => ({ default: m.Proyecto })));
+const RedPersonas = lazy(() => import("./pages/red/RedPersonas").then((m) => ({ default: m.RedPersonas })));
+const PortalOrganizacion = lazy(() => import("./pages/red/PortalOrganizacion").then((m) => ({ default: m.PortalOrganizacion })));
+const Cuestionario = lazy(() => import("./pages/reclutamiento/Cuestionario").then((m) => ({ default: m.Cuestionario })));
+const Segmentos = lazy(() => import("./pages/reclutamiento/Segmentos").then((m) => ({ default: m.Segmentos })));
+const Invitar = lazy(() => import("./pages/reclutamiento/Invitar").then((m) => ({ default: m.Invitar })));
+const PreguntasFrecuentes = lazy(() => import("./pages/reclutamiento/PreguntasFrecuentes").then((m) => ({ default: m.PreguntasFrecuentes })));
+const ProyectoLanding = lazy(() => import("./pages/reclutamiento/landing/LandingEditor").then((m) => ({ default: m.LandingEditor })));
 const ReclutamientoLayout = lazy(() => import("./pages/reclutamiento/ReclutamientoLayout").then((m) => ({ default: m.ReclutamientoLayout })));
-const Reclutamiento = lazy(() => import("./pages/reclutamiento/Reclutamiento").then((m) => ({ default: m.Reclutamiento })));
-const Pagos = lazy(() => import("./pages/reclutamiento/Pagos").then((m) => ({ default: m.Pagos })));
-const PlantillasContrato = lazy(() => import("./pages/reclutamiento/Plantillas").then((m) => ({ default: m.Plantillas })));
-const PlantillaEditor = lazy(() => import("./pages/reclutamiento/PlantillaEditor").then((m) => ({ default: m.PlantillaEditor })));
-const PortalEncuestador = lazy(() => import("./pages/reclutamiento/PortalConfig").then((m) => ({ default: m.PortalConfig })));
-const LandingEditor = lazy(() => import("./pages/reclutamiento/landing/LandingEditor").then((m) => ({ default: m.LandingEditor })));
-const RecruitPortal = lazy(() => import("./pages/reclutamiento/portal/RecruitPortal").then((m) => ({ default: m.RecruitPortal })));
-/** Lleva la dirección anterior del portal (/encuestador/:slug) a la actual, conservando la invitación (?i=). */
-function LegacyPortalRedirect() {
-  const { tenantSlug } = useParams();
-  const { search } = useLocation();
-  return <Navigate to={`/r/${encodeURIComponent(tenantSlug ?? "")}${search}`} replace />;
-}
-
-const Proyectos = lazy(() => import("./pages/reclutamiento/proyectos/Proyectos").then((m) => ({ default: m.Proyectos })));
-const ProyectoDetalle = lazy(() => import("./pages/reclutamiento/proyectos/ProyectoDetalle").then((m) => ({ default: m.ProyectoDetalle })));
-const ReclutamientoDetail = lazy(() => import("./pages/reclutamiento/ReclutamientoDetail").then((m) => ({ default: m.ReclutamientoDetail })));
 const AutomationEditor = lazy(() => import("./pages/automatizaciones/AutomationEditor").then((m) => ({ default: m.AutomationEditor })));
 const AutomationConnections = lazy(() => import("./pages/automatizaciones/AutomationConnections").then((m) => ({ default: m.AutomationConnections })));
 const AutomationRuns = lazy(() => import("./pages/automatizaciones/AutomationRuns").then((m) => ({ default: m.AutomationRuns })));
@@ -173,10 +165,7 @@ function App() {
             <Route path="/s/:surveySlug" element={<PublicSurvey />} />
             <Route path="/c/:slug" element={<PublicCourse />} />
             <Route path="/academy/:tenantSlug/*" element={<AcademyPortal />} />
-            <Route path="/r/:tenantSlug" element={<RecruitPortal />} />
-            <Route path="/r/:tenantSlug/:projectSlug" element={<RecruitPortal />} />
-            {/* Dirección anterior del portal: se conserva para los enlaces de invitación ya enviados. */}
-            <Route path="/encuestador/:tenantSlug" element={<LegacyPortalRedirect />} />
+            <Route path="/portal/:slug" element={<OrgPortal />} />
             <Route path="/privacy" element={<PrivacyPolicy />} />
             <Route path="/terms" element={<TermsOfService />} />
             <Route path="/data-deletion" element={<DataDeletion />} />
@@ -252,16 +241,16 @@ function App() {
                 <Route path="ejecuciones" element={<AutomationRuns />} />
                 <Route path=":automationId" element={<AutomationEditor />} />
               </Route>
+              <Route path="/:slug/red" element={<RedPersonas />} />
+              <Route path="/:slug/red/portal" element={<PortalOrganizacion />} />
               <Route path="/:slug/reclutamiento" element={<ReclutamientoLayout />}>
-                <Route index element={<Reclutamiento />} />
-                <Route path="pagos" element={<Pagos />} />
-                <Route path="plantillas" element={<PlantillasContrato />} />
-                <Route path="portal" element={<PortalEncuestador />} />
-                <Route path="landing" element={<LandingEditor />} />
-                <Route path="proyectos" element={<Proyectos />} />
-                <Route path="proyectos/:projectId" element={<ProyectoDetalle />} />
-                <Route path="plantillas/:templateId" element={<PlantillaEditor />} />
-                <Route path=":profileId" element={<ReclutamientoDetail />} />
+                <Route index element={<Navigate to="proyecto" replace />} />
+                <Route path="proyecto" element={<Proyecto />} />
+                <Route path="cuestionario" element={<Cuestionario />} />
+                <Route path="segmentos" element={<Segmentos />} />
+                <Route path="invitar" element={<Invitar />} />
+                <Route path="preguntas" element={<PreguntasFrecuentes />} />
+                <Route path="landing" element={<ProyectoLanding />} />
               </Route>
               <Route path="/:slug/inboxes" element={<Inboxes />} />
               <Route path="/:slug/inboxes/new" element={<NewInbox />} />

@@ -223,3 +223,20 @@ export function parseStateSyncContact(item: any): {
     fullName: (c.full_name || c.first_name || '').trim() || null,
   };
 }
+
+/**
+ * Aplica la reacción de un lado (contacto o equipo) a la lista de reacciones de
+ * un mensaje. WhatsApp permite una reacción por persona: una nueva reemplaza a
+ * la anterior y un emoji vacío la quita.
+ */
+export function applyMessageReaction(
+  current: { emoji: string; direction: 'inbound' | 'outbound'; at: string }[] | null | undefined,
+  direction: 'inbound' | 'outbound',
+  emoji: string | null | undefined,
+  at: Date = new Date(),
+): { emoji: string; direction: 'inbound' | 'outbound'; at: string }[] {
+  const others = (current ?? []).filter((r) => r.direction !== direction);
+  const clean = (emoji ?? '').trim();
+  if (!clean) return others;
+  return [...others, { emoji: clean, direction, at: at.toISOString() }];
+}

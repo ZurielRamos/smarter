@@ -21,6 +21,7 @@ import { ImageCropper } from "@/components/ImageCropper";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/services/api";
 
+
 interface Tenant {
   id: string;
   name: string;
@@ -28,6 +29,7 @@ interface Tenant {
   iconPath: string | null;
   isActive: boolean;
   isDev: boolean;
+  isOrganization?: boolean;
   maxAgents: number;
   createdAt: string;
 }
@@ -44,6 +46,7 @@ export function AdminAccounts() {
     ownerName: "",
     maxAgents: 5,
     isDev: false,
+    isOrganization: false,
     monthlyCredits: 0,
     rollover: false,
   });
@@ -196,6 +199,7 @@ export function AdminAccounts() {
       // Config fields
       formData.append("maxAgents", String(form.maxAgents));
       formData.append("isDev", String(form.isDev));
+      formData.append("isOrganization", String(form.isOrganization));
       // Owner
       if (form.ownerEmail.trim()) {
         formData.append("ownerEmail", form.ownerEmail.trim());
@@ -226,7 +230,8 @@ export function AdminAccounts() {
       ownerName: "",
       maxAgents: 5,
       isDev: false,
-      monthlyCredits: 0,
+      isOrganization: false,
+        monthlyCredits: 0,
       rollover: false,
     });
     setIconFile(null);
@@ -541,6 +546,26 @@ export function AdminAccounts() {
                             <span
                               className={`inline-block h-4 w-4 transform rounded-full bg-card transition-transform shadow-sm ${
                                 form.isDev ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                        {/* isOrganization toggle */}
+                        <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/50">
+                          <div>
+                            <p className="text-sm font-medium text-foreground">Cuenta Organización</p>
+                            <p className="text-xs text-muted-foreground mt-0.5">Marca la cuenta como organización</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, isOrganization: !form.isOrganization })}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                              form.isOrganization ? 'bg-brand-600' : 'bg-gray-300 dark:bg-gray-600'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-card transition-transform shadow-sm ${
+                                form.isOrganization ? 'translate-x-6' : 'translate-x-1'
                               }`}
                             />
                           </button>

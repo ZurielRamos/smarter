@@ -1,5 +1,4 @@
-import { reclutamientoApi } from "@/services/reclutamiento";
-import type { FlowEditorContextValue } from "./editorContext";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useParams } from "react-router-dom";
 import {
@@ -16,27 +15,21 @@ import {
   type Edge,
   type Node,
   type IsValidConnection,
+  type OnConnectEnd,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { toast } from "sonner";
 import {
-  Bot,
-  GitFork,
   Loader2,
   Maximize2,
-  MessageSquare,
   Minimize2,
   Pause,
   Play,
   Radio,
   Save,
-  TextCursorInput,
   Trash2,
-  Wand2,
-  Globe,
   Workflow,
   Zap,
-  Hourglass,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@/context/AuthContext";
@@ -47,6 +40,7 @@ import { buildVariableOptions, type VariableCatalog, type VariableMeta } from ".
 import { nodeTypes } from "./nodeTypes";
 import { defaultGenerateConfig, generatedVariables } from "./generate";
 import { clearHttpSamples, defaultHttpConfig, httpVariables } from "./http";
+import { AddNodeModal, type AddableNodeType } from "./AddNodeModal";
 import { NodeInspector } from "./NodeInspector";
 import { nodeDisplayName } from "./nodeNames";
 import { PATH_SPECIALS, computeScopes } from "./flowScope";
@@ -77,18 +71,6 @@ export interface FlujosOutletContext {
   upsertFlow: (f: ConversationFlowSummary) => void;
   removeFlow: (id: string) => void;
 }
-
-const ADDABLE: { type: Exclude<FlowNodeType, "start">; label: string; icon: React.ReactNode; className: string }[] = [
-  { type: "message", label: "Mensaje", icon: <MessageSquare className="h-3.5 w-3.5" />, className: "text-emerald-700 dark:text-emerald-300" },
-  { type: "user_input", label: "Entrada", icon: <TextCursorInput className="h-3.5 w-3.5" />, className: "text-sky-700 dark:text-sky-300" },
-  { type: "action", label: "Acción", icon: <Zap className="h-3.5 w-3.5" />, className: "text-purple-700 dark:text-purple-300" },
-  { type: "condition", label: "Condición", icon: <GitFork className="h-3.5 w-3.5" />, className: "text-amber-600 dark:text-amber-300" },
-  { type: "ai_agent", label: "Conversación IA", icon: <Bot className="h-3.5 w-3.5" />, className: "text-fuchsia-700 dark:text-fuchsia-300" },
-  { type: "ai_generate", label: "Generación IA", icon: <Wand2 className="h-3.5 w-3.5" />, className: "text-violet-700 dark:text-violet-300" },
-  { type: "http_request", label: "Petición API", icon: <Globe className="h-3.5 w-3.5" />, className: "text-sky-700 dark:text-sky-300" },
-  { type: "wait_event", label: "Esperar evento", icon: <Hourglass className="h-3.5 w-3.5" />, className: "text-orange-700 dark:text-orange-300" },
-  { type: "start_flow", label: "Iniciar flujo", icon: <Workflow className="h-3.5 w-3.5" />, className: "text-brand-700 dark:text-brand-200" },
-];
 
 function defaultData(type: FlowNodeType): FlowNodeData {
   switch (type) {
@@ -249,12 +231,6 @@ function FlujoEditorInner() {
   const [saving, setSaving] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [labels, setLabels] = useState<LabelOption[]>([]);
-  const [recruitment, setRecruitment] = useState<FlowEditorContextValue["recruitment"]>(null);
-  const tenantRole = user?.tenantRoles.find((tr) => tr.tenant.slug === slug);
-  // Las acciones de proyecto usan la API de Reclutamiento: módulo activo y owner/admin.
-  // El módulo debe estar activo en la cuenta, también para un superadmin (si no, la API responde 403).
-  const canUseRecruitment =
-    !!user && !!tenantRole?.tenant.features?.reclutamiento && (user.isSuperAdmin || tenantRole.role === "owner" || tenantRole.role === "admin");
   const [inboxes, setInboxes] = useState<InboxOption[]>([]);
   const [linkTracking, setLinkTracking] = useState<boolean | null>(null);
   const [showTriggers, setShowTriggers] = useState(false);
@@ -328,17 +304,7 @@ function FlujoEditorInner() {
       .get<InboxOption[]>("/chats/inboxes", { params: { tenantId } })
       .then(({ data }) => setInboxes(data))
       .catch(() => {});
-    if (canUseRecruitment) {
-      Promise.all([reclutamientoApi.projects(tenantId, { limit: 100 }), reclutamientoApi.prospectCatalog(tenantId)])
-        .then(([projects, catalog]) =>
-          setRecruitment({
-            projects: projects.data.map((p) => ({ id: p.id, name: p.name, status: p.status, roles: p.roles, defaultRole: p.defaultRole })),
-            states: catalog.states.map((s) => ({ key: s.key, label: s.label, help: s.help })),
-          }),
-        )
-        .catch(() => setRecruitment(null));
-    }
-  }, [tenantId, canUseRecruitment]);
+  }, [tenantId]);
 
   // ¿El servidor puede generar enlaces cortos públicos para rastrear clics?
   useEffect(() => {
@@ -401,18 +367,37 @@ function FlujoEditorInner() {
     [nodes],
   );
 
-  const addNode = (type: Exclude<FlowNodeType, "start">) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    const center = rect
-      ? screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
-      : { x: 0, y: 0 };
-    const offset = (nodes.length % 5) * 24;
+  // Al soltar una conexión en un espacio vacío se pide el tipo de nodo a crear, ya conectado.
+  const [pendingAdd, setPendingAdd] = useState<{ source: string; handle: string; position: { x: number; y: number } } | null>(null);
+
+  const onConnectEnd: OnConnectEnd = useCallback(
+    (event, state) => {
+      if (state.isValid || !state.fromNode || state.fromHandle?.type !== "source") return;
+      const point = "changedTouches" in event ? event.changedTouches[0] : event;
+      setPendingAdd({
+        source: state.fromNode.id,
+        handle: state.fromHandle.id || "next",
+        position: screenToFlowPosition({ x: point.clientX, y: point.clientY }),
+      });
+    },
+    [screenToFlowPosition],
+  );
+
+  const addConnectedNode = (type: AddableNodeType) => {
+    if (!pendingAdd) return;
+    const { source, handle, position } = pendingAdd;
     const id = shortId("n");
     setNodes((nds) => [
       ...nds.map((n) => ({ ...n, selected: false })),
-      { id, type, position: { x: center.x - 128 + offset, y: center.y - 60 + offset }, data: defaultData(type), selected: true },
+      { id, type, position: { x: position.x, y: position.y - 24 }, data: defaultData(type), selected: true },
+    ]);
+    setEdges((eds) => [
+      // Cada salida conecta con un único destino: reemplaza la conexión anterior.
+      ...eds.filter((e) => !(e.source === source && (e.sourceHandle || "next") === handle)),
+      { id: `e_${source}_${handle}_${id}`, source, sourceHandle: handle, target: id },
     ]);
     setSelectedId(id);
+    setPendingAdd(null);
     markDirty();
   };
 
@@ -610,12 +595,12 @@ function FlujoEditorInner() {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
-      if (showTriggers || showDelete || showActivateWarning || inspectorExpanded) return;
+      if (showTriggers || showDelete || showActivateWarning || inspectorExpanded || pendingAdd) return;
       setFullscreen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen, showTriggers, showDelete, showActivateWarning, inspectorExpanded]);
+  }, [fullscreen, showTriggers, showDelete, showActivateWarning, inspectorExpanded, pendingAdd]);
   const hasTriggers = hasAutoTriggers(triggers);
 
   const activate = async () => {
@@ -679,7 +664,7 @@ function FlujoEditorInner() {
   const status = flow.status;
 
   return (
-    <FlowEditorContext.Provider value={{ flows, labels, inboxes, currentFlowId: flow.id, recruitment }}>
+    <FlowEditorContext.Provider value={{ flows, labels, inboxes, currentFlowId: flow.id }}>
      <FlowVariablesContext.Provider value={variableOptions}>
       <div className={cn("flex flex-col bg-background", fullscreen ? "fixed inset-0 z-40" : "flex-1 min-w-0")}>
         {/* Header */}
@@ -766,22 +751,6 @@ function FlujoEditorInner() {
         {/* Canvas + inspector */}
         <div className="flex-1 min-h-0 flex">
           <div ref={canvasRef} className="relative flex-1 min-w-0">
-            {/* Paleta de nodos */}
-            <div className="absolute left-3 top-3 z-10 flex flex-col gap-1 rounded-xl border border-border bg-card p-1.5 shadow-sm">
-              <span className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase text-muted-foreground">Agregar</span>
-              {ADDABLE.map((a) => (
-                <button
-                  key={a.type}
-                  type="button"
-                  onClick={() => addNode(a.type)}
-                  className={cn("flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-muted transition-colors", a.className)}
-                >
-                  {a.icon}
-                  {a.label}
-                </button>
-              ))}
-            </div>
-
             <ReactFlow
               nodes={liveNodes}
               edges={liveEdges}
@@ -789,6 +758,7 @@ function FlujoEditorInner() {
               onNodesChange={handleNodesChange}
               onEdgesChange={handleEdgesChange}
               onConnect={onConnect}
+              onConnectEnd={onConnectEnd}
               isValidConnection={isValidConnection}
               onNodeClick={(_, n) => setSelectedId(n.id)}
               onPaneClick={() => setSelectedId(null)}
@@ -845,6 +815,8 @@ function FlujoEditorInner() {
           )}
         </div>
       </div>
+
+      <AddNodeModal open={!!pendingAdd} onClose={() => setPendingAdd(null)} onSelect={addConnectedNode} />
 
       <TriggersModal
         open={showTriggers}

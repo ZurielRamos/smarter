@@ -227,6 +227,24 @@ export const ChatPanel = memo(function ChatPanel({
     [messages]
   );
 
+  const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+  const handleReact = useCallback(async (msg: Message, emoji: string) => {
+    if (!activeConversation) return;
+    // Mismo emoji que ya puso el equipo: se quita la reacción.
+    const mine = msg.reactions?.find((r) => r.direction === "outbound")?.emoji;
+    const next = mine === emoji ? "" : emoji;
+    const prevReactions = msg.reactions ?? null;
+    const others = (prevReactions ?? []).filter((r) => r.direction !== "outbound");
+    const optimistic = next ? [...others, { emoji: next, direction: "outbound" as const, at: new Date().toISOString() }] : others;
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, reactions: optimistic } : m)));
+    try {
+      await chatApi.post(`/chats/conversations/${activeConversation.id}/messages/${msg.id}/reaction`, { emoji: next });
+    } catch (err: any) {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, reactions: prevReactions } : m)));
+      toast.error(err?.response?.data?.message || "No se pudo enviar la reacción");
+    }
+  }, [activeConversation, setMessages]);
+
   const handleMsgContextMenu = useCallback((e: React.MouseEvent, msg: Message) => {
     e.preventDefault();
     setMsgContextMenu({ x: e.clientX, y: e.clientY, message: msg });
@@ -704,6 +722,23 @@ export const ChatPanel = memo(function ChatPanel({
       {/* Message context menu */}
       {msgContextMenu && (
         <div ref={msgContextMenuRef} className="fixed z-[100] w-52 bg-popover text-popover-foreground rounded-lg shadow-lg border border-border py-1 animate-in fade-in zoom-in-95 duration-100" style={{ top: msgContextMenu.y, left: msgContextMenu.x }}>
+          {activeConversation.inbox?.channel === "whatsapp" && msgContextMenu.message.externalId && msgContextMenu.message.messageType !== "note" && !msgContextMenu.message.id.startsWith("temp-") && msgContextMenu.message.status !== "failed" && (
+            <div className="flex items-center justify-between px-2 py-1.5 border-b border-border mb-1">
+              {REACTION_EMOJIS.map((emoji) => {
+                const active = msgContextMenu.message.reactions?.some((r) => r.direction === "outbound" && r.emoji === emoji);
+                return (
+                  <button
+                    key={emoji}
+                    onClick={() => { handleReact(msgContextMenu.message, emoji); setMsgContextMenu(null); }}
+                    className={`h-8 w-8 rounded-full text-lg hover:bg-muted transition-colors ${active ? "bg-muted" : ""}`}
+                    aria-label={`Reaccionar con ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <button onClick={() => { setReplyTo(msgContextMenu.message); setMsgContextMenu(null); }} className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors">
             <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" /></svg>
             Responder

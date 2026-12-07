@@ -1,6 +1,5 @@
-import { Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { KeyRound, ListChecks, Workflow } from "lucide-react";
-import { useAuth } from "@/context/AuthContext";
 import headerBg from "@/assets/header-background.jpg";
 
 const navItems = [
@@ -13,16 +12,6 @@ export function AutomatizacionesLayout() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
-
-  const tenantRole = user?.tenantRoles.find((tr) => tr.tenant.slug === slug);
-  const features = tenantRole?.tenant.features as { automatizaciones?: boolean } | null | undefined;
-
-  // Acceso directo por URL con el módulo apagado: se redirige al dashboard.
-  if (user && !user.isSuperAdmin && !features?.automatizaciones) {
-    return <Navigate to={`/${slug}`} replace />;
-  }
-
   const activeView = location.pathname.includes("/ejecuciones")
     ? "ejecuciones"
     : location.pathname.includes("/conexiones")

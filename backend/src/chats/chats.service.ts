@@ -1,4 +1,4 @@
-import { ProjectProspectsService } from '../reclutamiento/project-prospects.service';
+
 import { withMessagingAccount } from './whatsapp-messaging-account.util';
 import { withOtpButtonComponents } from './whatsapp-otp-button.util';
 import {
@@ -10,12 +10,13 @@ import {
   isBusinessHistoryMessage,
   mapHistoryStatus,
   normalizeWhatsAppMessage,
+  applyMessageReaction,
   parseStateSyncContact,
   resolveEchoContact,
   resolveThreadContact,
   unixToDate,
 } from './whatsapp-coexistence.util';
-import { ProjectFilter, applyProjectFilter } from './conversation-project-filter';
+
 import {
   Injectable,
   Inject,
@@ -151,11 +152,7 @@ export interface ConvListOpts {
    * con AND.
    */
   recordFilters?: Array<{ field: string; operator: string; value: string }>;
-  /**
-   * Contactos que están en alguno de estos proyectos de reclutamiento. Con
-   * `statuses`, solo los que tienen ese estado en el proyecto; vacío = todos.
-   */
-  projectFilter?: ProjectFilter;
+
 }
 export type SendMessageOptions = {
   /** Id generado por el cliente para hacer el envío idempotente. */
@@ -339,8 +336,7 @@ export class ChatsService {
     private readonly flowStartsService: FlowStartsService,
     @InjectRepository(Campaign)
     private readonly campaignRepo: Repository<Campaign>,
-    @Optional()
-    private readonly projectProspects?: ProjectProspectsService,
+
     @Optional()
     private readonly recordLists?: RecordListsService,
   ) {}
@@ -498,7 +494,7 @@ export class ChatsService {
       userId?: string;
       search?: string;
       recordFilters?: Array<{ field: string; operator: string; value: string }>;
-      projectFilter?: { projectIds: string[]; statuses: string[] };
+
       limit: number;
       offset: number;
     },
@@ -517,7 +513,7 @@ export class ChatsService {
       userId: opts.userId,
       search: opts.search,
       recordFilters: opts.recordFilters,
-      projectFilter: opts.projectFilter,
+
     };
     const conversationsPromise =
       opts.inboxIds && opts.inboxIds.length > 0
@@ -1926,6 +1922,11 @@ export class ChatsService {
     if (!inbox) return;
 
     for (const echo of value?.message_echoes ?? []) {
+      // Reacción hecha desde la app WhatsApp Business: se aplica al mensaje.
+      if (echo?.type === 'reaction') {
+        await this.handleWhatsAppReaction(inbox, echo, 'outbound');
+        continue;
+      }
       if (!echo?.id) continue;
       const already = await this.messageRepo.findOne({
         where: { externalId: echo.id },
@@ -2226,6 +2227,11 @@ export class ChatsService {
     }
 
     for (const msg of value.messages) {
+      // Las reacciones no son mensajes: se guardan sobre el mensaje reaccionado.
+      if (msg.type === 'reaction') {
+        await this.handleWhatsAppReaction(inbox, msg);
+        continue;
+      }
       // Serializar el procesamiento por external_id: si Meta reenvía el MISMO
       // mensaje de forma concurrente (reintentos/duplicados), la segunda entrega
       // espera a que la primera termine y así ve el mensaje ya guardado, evitando
@@ -2238,6 +2244,102 @@ export class ChatsService {
         await this.processWhatsAppInboundMessage(inbox, value, msg);
       }
     }
+  }
+
+  /**
+   * Reacción entrante: se guarda en `reactions` del mensaje reaccionado y se
+   * avisa en tiempo real. Sin `emoji` el contacto quitó su reacción.
+   */
+  private async handleWhatsAppReaction(
+    inbox: Inbox,
+    msg: any,
+    direction: 'inbound' | 'outbound' = 'inbound',
+  ): Promise<void> {
+    const targetId = msg.reaction?.message_id;
+    if (!targetId) return;
+    const target = await this.messageRepo.findOne({
+      where: { externalId: targetId },
+      relations: { conversation: true },
+    });
+    // Solo mensajes de esta bandeja (el wamid es único, pero se valida igual).
+    if (!target || target.conversation?.inboxId !== inbox.id) return;
+    target.reactions = applyMessageReaction(
+      target.reactions,
+      direction,
+      msg.reaction?.emoji,
+      msg.timestamp ? unixToDate(msg.timestamp) : new Date(),
+    );
+    await this.messageRepo.update(
+      { id: target.id },
+      { reactions: target.reactions },
+    );
+    this.chatsGateway.emitMessageReaction(
+      target.conversationId,
+      target.id,
+      target.reactions,
+    );
+  }
+
+  /**
+   * Reacciona (o quita la reacción con `emoji` vacío) a un mensaje de WhatsApp
+   * desde la bandeja.
+   */
+  async reactToMessage(
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ): Promise<{ reactions: any[] }> {
+    const message = await this.messageRepo.findOne({
+      where: { id: messageId, conversationId },
+      relations: { conversation: { inbox: true } },
+    });
+    if (!message) throw new NotFoundException('Mensaje no encontrado');
+    const inbox = message.conversation?.inbox;
+    if (!inbox || inbox.channel !== 'whatsapp')
+      throw new BadRequestException(
+        'Las reacciones solo están disponibles en WhatsApp.',
+      );
+    if (!message.externalId || message.status === 'failed')
+      throw new BadRequestException('No se puede reaccionar a este mensaje.');
+    if (!inbox.accessToken) throw new BadRequestException('Bandeja no conectada.');
+    const clean = (emoji ?? '').trim();
+    if (clean.length > 16)
+      throw new BadRequestException('Emoji no válido.');
+    const recipient = await this.resolveWhatsAppRecipient(
+      message.conversation,
+    );
+    const payload = withMessagingAccount(
+      {
+        messaging_product: 'whatsapp',
+        ...recipient,
+        type: 'reaction',
+        // Con emoji vacío Meta quita la reacción.
+        reaction: { message_id: message.externalId, emoji: clean },
+      },
+      inbox.messagingAccountId,
+    );
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${inbox.phoneNumberId}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${inbox.accessToken}`,
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+    const data = await readJsonSafe(res);
+    if (!res.ok) {
+      console.error('[Chat] WhatsApp reaction failed:', JSON.stringify(data));
+      throw new BadRequestException(
+        `WhatsApp API error: ${data.error?.error_data?.details || data.error?.message || `HTTP ${res.status}`}`,
+      );
+    }
+    const reactions = applyMessageReaction(message.reactions, 'outbound', clean);
+    await this.messageRepo.update({ id: message.id }, { reactions });
+    this.chatsGateway.emitMessageReaction(conversationId, message.id, reactions);
+    return { reactions };
   }
 
   /**
@@ -4615,7 +4717,7 @@ export class ChatsService {
     conversation: Conversation,
     lastMessage = '',
   ): Promise<FlowContext> {
-    const [record, inboundCount, projects] = await Promise.all([
+    const [record, inboundCount] = await Promise.all([
       conversation.recordId
         ? this.clientRecordRepo.findOne({
             where: { id: conversation.recordId },
@@ -4625,12 +4727,7 @@ export class ChatsService {
       this.messageRepo.count({
         where: { conversationId: conversation.id, direction: 'inbound' },
       }),
-      // Proyectos de reclutamiento del contacto (condiciones de proyecto).
-      this.projectProspects
-        ? this.projectProspects
-            .flowMemberships(inbox.tenantId, conversation.recordId)
-            .catch(() => ({}) as Record<string, { status: string; role: string }>)
-        : Promise.resolve({} as Record<string, { status: string; role: string }>),
+
     ]);
     return {
       contactName: conversation.contactName,
@@ -4643,13 +4740,9 @@ export class ChatsService {
       conversationStatus: conversation.status,
       inboundCount,
       hasContact: !!record,
-      projects,
       // Nodo «Generación IA»: solo se consultan si el nodo los pide.
       recentMessages: (limit) => this.flowRecentMessages(conversation.id, limit),
-      projectNames: (ids) =>
-        this.projectProspects
-          ? this.projectProspects.projectNames(inbox.tenantId, ids)
-          : Promise.resolve({}),
+
       // La paginación «Más opciones» solo aplica a WhatsApp Cloud nativo.
       whatsappCloud:
         inbox.channel === 'whatsapp' && !isBridgeActive(inbox.metadata),
@@ -4844,16 +4937,6 @@ export class ChatsService {
           err?.message || err,
         ),
       );
-    }
-    // Agregar a proyecto / cambiar estado: se aplican después del contacto y se
-    // explican con una nota interna (también lo que no se pudo hacer).
-    if (effects.projectActions?.length && this.projectProspects) {
-      const notes = await this.projectProspects
-        .applyFlowActions(inbox.tenantId, conversation.recordId, effects.projectActions)
-        .catch((err) => [`Flujo: no se pudieron aplicar las acciones de proyecto (${err?.message || 'error'}).`]);
-      for (const note of notes) {
-        await this.createSystemNote(conversation.id, `📁 ${note}`, inbox.tenantId).catch(() => undefined);
-      }
     }
     // Sincronizar el objeto del pipeline para que un save posterior no pise el estado.
     Object.assign(conversationRef, {
@@ -6441,8 +6524,7 @@ export class ChatsService {
       });
     }
 
-    // Contactos en proyectos de reclutamiento (y, opcionalmente, en ciertos estados).
-    applyProjectFilter(qb, opts.projectFilter);
+
     // Reglas de filtro sobre campos del contacto vinculado (record).
     if (opts.recordFilters && opts.recordFilters.length > 0) {
       this.applyRecordFilters(qb, opts.recordFilters);

@@ -28,9 +28,16 @@ export class Tenant {
 
   @Column({ name: 'is_dev', type: 'boolean', default: false })
   isDev: boolean;
+  /** Cuenta Organización. Por ahora solo se marca; no cambia ningún comportamiento. */
+  @Column({ name: 'is_organization', type: 'boolean', default: false })
+  isOrganization: boolean;
 
   @Column({ name: 'max_agents', type: 'int', default: 5 })
   maxAgents: number;
+
+  /** Cuenta padre (opcional). Por ahora solo se guarda la asignación. */
+  @Column({ name: 'parent_tenant_id', type: 'uuid', nullable: true })
+  parentTenantId: string | null;
 
   // === CONFIGURACIÓN ===
   @Column({ name: 'table_config', type: 'jsonb', nullable: true })
@@ -60,6 +67,26 @@ export class Tenant {
     reclutamiento?: boolean;
     /** Módulo Estudios (cuenta cliente: socios reclutadores, publicar estudios). Apagado por defecto. */
     estudios?: boolean;
+    /** Sincroniza los clientes (empresas `client`) con Survey. Solo cuentas organización. */
+    surveySync?: boolean;
+  } | null;
+
+  /**
+   * Portal de la organización (solo cuentas organización): donde entran sus encuestadores. Solo entran las
+   * personas de la base central con usuario en Survey y un contrato enviado, firmado o activo.
+   */
+  @Column({ name: 'org_portal_config', type: 'jsonb', nullable: true })
+  orgPortalConfig: {
+    /** Título y bienvenida de la pantalla de ingreso. */
+    title?: string;
+    welcome?: string;
+    /** Canal de verificación: email | phone | both (predeterminado both). */
+    verificationChannel?: 'email' | 'phone' | 'both';
+    emailTemplate?: { subject?: string; body?: string };
+    /** WhatsApp: canal de Meta y plantilla aprobada con el código en {{1}}. */
+    whatsappInboxId?: string;
+    whatsappTemplateName?: string;
+    whatsappLanguage?: string;
   } | null;
 
   /**

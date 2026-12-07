@@ -76,7 +76,7 @@ export class SurveysService {
   findAll(tenantId: string): Promise<Survey[]> {
     // Las encuestas de un estudio viven en Estudios, no en este módulo.
     return this.surveyRepo.find({
-      where: { tenantId: requireTenantId(tenantId), clientStudyId: IsNull() },
+      where: { tenantId: requireTenantId(tenantId), clientStudyId: IsNull(), recruitmentProjectId: IsNull() },
       order: { createdAt: 'DESC' },
     });
   }

@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
 import { ClientRecord } from '../records/record.entity';
 import { TenantAuditService } from '../audit/tenant-audit.service';
+import { SurveySyncService } from '../survey-sync/survey-sync.service';
 import { Actor, clampInt, escapeLike, requireUuid } from '../reclutamiento/validation';
 import {
   ORGANIZATION_STATUSES,
@@ -49,6 +50,8 @@ export class CompaniesService {
     @InjectRepository(ClientRecord) private readonly records: Repository<ClientRecord>,
     private readonly dataSource: DataSource,
     private readonly audit: TenantAuditService,
+    /** Solo está presente en la aplicación; las pruebas que no lo necesitan lo omiten. */
+    @Optional() private readonly surveySync?: SurveySyncService,
   ) {}
 
   /** Empresa de la cuenta o 404. */
@@ -232,6 +235,7 @@ export class CompaniesService {
     const input = parseOrganizationInput(raw, 'create');
     await this.assertParent(tenantId, null, input.parentId ?? null);
     await this.assertDocumentFree(tenantId, input.documentNumber ?? null, null);
+    await this.surveySync?.assertClientNameAvailable(tenantId, input.type ?? 'establishment', input.name, null);
 
     try {
       return await this.dataSource.transaction(async (em) => {
@@ -295,6 +299,9 @@ export class CompaniesService {
           (k) => JSON.stringify(input[k]) !== JSON.stringify(org[k as keyof Organization]),
         );
         if (changed.length === 0) return org;
+        if (changed.includes('name') || changed.includes('type')) {
+          await this.surveySync?.assertClientNameAvailable(tenantId, input.type ?? org.type, input.name ?? org.name, org.id, em);
+        }
 
         Object.assign(org, input);
         const saved = await repo.save(org);
@@ -332,6 +339,7 @@ export class CompaniesService {
       }
       await em.getRepository(ContactOrganization).delete({ tenantId, organizationId: id });
       await em.getRepository(Organization).softDelete({ id, tenantId });
+      await this.surveySync?.enqueueOrganizationDeleted(em, tenantId, id);
       await this.audit.log(
         {
           tenantId,

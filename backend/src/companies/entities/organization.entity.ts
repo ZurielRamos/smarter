@@ -46,6 +46,10 @@ export type OrganizationStatus = (typeof ORGANIZATION_STATUSES)[number];
   unique: true,
   where: '"document_number" IS NOT NULL AND "deleted_at" IS NULL',
 })
+@Index('uq_organizations_tenant_survey_id', ['tenantId', 'surveyId'], {
+  unique: true,
+  where: '"survey_id" IS NOT NULL',
+})
 export class Organization {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -133,6 +137,20 @@ export class Organization {
 
   @Column({ name: 'custom_data', type: 'jsonb', nullable: true })
   customData: Record<string, unknown> | null;
+
+  /**
+   * Id del cliente en Survey (external id). Solo lo escribe la sincronización con
+   * Survey (módulo survey-sync); la API de empresas lo ignora.
+   */
+  @Column({ name: 'survey_id', type: 'integer', nullable: true })
+  surveyId: number | null;
+
+  /** Hash del último estado del cliente que ambos sistemas tienen en común. Evita reenviar el eco de un cambio. */
+  @Column({ name: 'survey_sync_hash', type: 'varchar', length: 64, nullable: true })
+  surveySyncHash: string | null;
+
+  @Column({ name: 'survey_synced_at', type: 'timestamptz', nullable: true })
+  surveySyncedAt: Date | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

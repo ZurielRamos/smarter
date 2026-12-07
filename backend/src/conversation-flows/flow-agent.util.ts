@@ -26,7 +26,11 @@ export interface AgentKnownData {
   channel?: string;
   /** Variables del flujo y campos del CRM con valor */
   data: Record<string, string>;
+  /** Preguntas frecuentes del proyecto (base de conocimiento), si el nodo las usa */
+  faq?: { question: string; answer: string }[];
 }
+/** Tope de texto de las preguntas frecuentes en el prompt (las 30 del proyecto caben de sobra). */
+export const AGENT_FAQ_MAX_CHARS = 12000;
 
 const CHANNEL_NAMES: Record<string, string> = {
   whatsapp: 'WhatsApp',
@@ -55,6 +59,20 @@ export function buildAgentPrompt(
       'OBJETIVO E INSTRUCCIONES DE ESTE TRAMO:',
       config.instructions.trim(),
     );
+  }
+  const faq = (known.faq || []).filter((f) => f.question?.trim() && f.answer?.trim());
+  if (faq.length) {
+    lines.push(
+      '',
+      'PREGUNTAS FRECUENTES DEL PROYECTO (base de conocimiento): cuando el contacto pregunte algo que esté aquí, responde con esta información, con tus palabras y sin contradecirla. Si no está aquí ni en tus instrucciones, no lo inventes: di que lo vas a confirmar o transfiere.',
+    );
+    let used = 0;
+    for (const f of faq) {
+      const item = `P: ${f.question.trim()}\nR: ${f.answer.trim()}`;
+      if (used + item.length > AGENT_FAQ_MAX_CHARS) break;
+      lines.push(item);
+      used += item.length;
+    }
   }
   lines.push(
     '',

@@ -36,6 +36,12 @@ export interface Conversation {
   } | null;
 }
 
+export interface MessageReaction {
+  emoji: string;
+  direction: "inbound" | "outbound";
+  at: string;
+}
+
 export interface Message {
   id: string;
   conversationId: string;
@@ -48,6 +54,8 @@ export interface Message {
   createdAt: string;
   externalId?: string | null;
   replyToExternalId?: string | null;
+  /** Reacciones de emoji (una por lado: contacto = inbound, equipo = outbound) */
+  reactions?: MessageReaction[] | null;
   /** Botones enviados por un flujo conversacional */
   interactive?: {
     buttons: { id: string; title: string }[];

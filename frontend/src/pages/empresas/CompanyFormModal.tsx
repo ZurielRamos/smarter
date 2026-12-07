@@ -14,7 +14,7 @@ import {
   type OrganizationStatus,
   type OrganizationType,
 } from "@/services/companies";
-import { Field, ModalShell, inputClass, primaryButton, secondaryButton } from "../reclutamiento/shared";
+import { Field, ModalShell, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 
 interface Props {
   tenantId: string;

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Tenant } from './tenant.entity';
@@ -8,6 +8,15 @@ import { UserTenant } from '../users/user-tenant.entity';
 import { CustomField } from '../records/custom-field.entity';
 import { ConversionEvent } from '../conversions/conversion-event.entity';
 import { ATTRIBUTION_FIELDS, ATTRIBUTION_GROUP } from '../records/attribution-fields';
+
+/**
+ * Las cuentas organización siempre tienen el módulo Empresas: es donde registran a sus
+ * clientes. Devuelve los flags con `companies` activo cuando la cuenta es organización.
+ */
+export function withOrganizationFeatures(features: Tenant['features'], isOrganization: boolean): Tenant['features'] {
+  if (!isOrganization) return features;
+  return { ...(features ?? {}), companies: true };
+}
 
 const SYSTEM_FIELDS = [
   // Identificación
@@ -57,8 +66,11 @@ const SYSTEM_FIELDS = [
   })),
 ];
 
+import { ENSURE_RECRUITMENT_FIELDS_SQL, recruitmentFieldsParam } from '../reclutamiento/recruitment-contact-fields';
 @Injectable()
-export class TenantsService {
+export class TenantsService implements OnModuleInit {
+  private readonly logger = new Logger(TenantsService.name);
+
   constructor(
     @InjectRepository(Tenant)
     private readonly tenantRepo: Repository<Tenant>,
@@ -74,6 +86,61 @@ export class TenantsService {
     return this.tenantRepo.find({ order: { createdAt: 'DESC' } });
   }
 
+  /**
+   * Búsqueda liviana para selectores (cuenta padre). Filtra por nombre o slug,
+   * limita resultados y, con `excludeId`, omite esa cuenta y sus descendientes.
+   */
+  async search(q: string, limit = 20, excludeId?: string, organizationsOnly = false): Promise<Pick<Tenant, 'id' | 'name' | 'slug' | 'iconPath'>[]> {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const qb = this.tenantRepo
+      .createQueryBuilder('t')
+      .select(['t.id', 't.name', 't.slug', 't.iconPath'])
+      .orderBy('t.name', 'ASC')
+      .take(take);
+    if (organizationsOnly) qb.andWhere('t.is_organization = true');
+    const term = (q || '').trim();
+    if (term) {
+      qb.andWhere('(t.name ILIKE :q OR t.slug ILIKE :q)', { q: `%${term.replace(/[\\%_]/g, '\\$&')}%` });
+    }
+    if (excludeId && /^[0-9a-f-]{36}$/i.test(excludeId)) {
+      const rows: { id: string }[] = await this.tenantRepo.query(
+        `WITH RECURSIVE d AS (
+           SELECT id FROM tenants WHERE id = $1
+           UNION
+           SELECT t.id FROM tenants t JOIN d ON t.parent_tenant_id = d.id
+         ) SELECT id FROM d`,
+        [excludeId],
+      );
+      qb.andWhere('t.id NOT IN (:...excluded)', { excluded: rows.length ? rows.map((r) => r.id) : [excludeId] });
+    }
+    return qb.getMany();
+  }
+
+  /**
+   * Corrige las cuentas organización que se marcaron antes de que Empresas fuera obligatorio.
+   * Es idempotente: solo toca las que aún no tienen `companies: true`.
+   */
+  async onModuleInit() {
+    try {
+      const [, affected] = await this.tenantRepo.query(
+        `UPDATE tenants SET features = COALESCE(features, '{}'::jsonb) || '{"companies": true}'::jsonb
+          WHERE is_organization = true AND (features ->> 'companies') IS DISTINCT FROM 'true'`,
+      );
+      if (affected) this.logger.log(`Módulo Empresas activado en ${affected} cuenta(s) organización`);
+    } catch (err) {
+      this.logger.warn(`No se pudo activar Empresas en las cuentas organización: ${(err as Error)?.message || err}`);
+    }
+    try {
+      await this.ensureRecruitmentFields();
+    } catch (err) {
+      this.logger.warn(`No se pudieron crear los campos de Reclutamiento: ${(err as Error)?.message || err}`);
+    }
+  }
+  /** Campos de contacto de Reclutamiento (estado en el proyecto, tipo y fecha de contrato) en las cuentas con el módulo. */
+  async ensureRecruitmentFields(tenantId?: string) {
+    await this.customFieldRepo.query(ENSURE_RECRUITMENT_FIELDS_SQL, [tenantId ?? null, recruitmentFieldsParam()]);
+  }
+
   async findOne(id: string): Promise<Tenant> {
     const tenant = await this.tenantRepo.findOne({ where: { id } });
     if (!tenant) throw new NotFoundException(`Tenant ${id} not found`);
@@ -86,6 +153,7 @@ export class TenantsService {
   ): Promise<Tenant> {
     const existing = await this.tenantRepo.findOne({ where: { slug: dto.slug } });
     if (existing) throw new ConflictException(`Slug "${dto.slug}" already exists`);
+    const parentTenantId = await this.resolveParentTenantId(dto.parentTenantId);
 
     const tenant = this.tenantRepo.create({
       name: dto.name,
@@ -93,6 +161,9 @@ export class TenantsService {
       iconPath,
       ...(dto.maxAgents != null && { maxAgents: dto.maxAgents }),
       ...(dto.isDev != null && { isDev: dto.isDev }),
+      ...(dto.isOrganization != null && { isOrganization: dto.isOrganization }),
+      parentTenantId,
+      ...(dto.isOrganization === true && { features: withOrganizationFeatures(null, true) }),
     } as Partial<Tenant>);
     const saved = await this.tenantRepo.save(tenant);
 
@@ -131,15 +202,75 @@ export class TenantsService {
     return saved;
   }
 
+  /**
+   * "Sincronizar con Survey" solo aplica a cuentas organización, y solo una cuenta puede
+   * tenerlo: Survey no distingue cuentas, así que con dos recibirían los mismos clientes.
+   */
+  private async assertCanSyncWithSurvey(tenant: Tenant, isOrganization: boolean) {
+    if (!isOrganization) {
+      throw new BadRequestException('Solo una cuenta organización puede sincronizar con Survey');
+    }
+    const other = await this.tenantRepo
+      .createQueryBuilder('t')
+      .where('t.id <> :id', { id: tenant.id })
+      .andWhere(`t.features ->> 'surveySync' = 'true'`)
+      .getOne();
+    if (other) {
+      throw new ConflictException(`La cuenta "${other.name}" ya sincroniza con Survey. Solo una cuenta puede hacerlo.`);
+    }
+  }
+
   async update(
     id: string,
     dto: UpdateTenantDto,
     iconPath?: string,
   ): Promise<Tenant> {
     const tenant = await this.findOne(id);
-    Object.assign(tenant, dto);
+    const { parentTenantId, ...rest } = dto;
+    if ((rest.features as { surveySync?: boolean } | undefined)?.surveySync === true) {
+      await this.assertCanSyncWithSurvey(tenant, rest.isOrganization ?? tenant.isOrganization);
+    }
+    const isOrganization = rest.isOrganization ?? tenant.isOrganization;
+    if (isOrganization && (rest.features as { companies?: boolean } | undefined)?.companies === false) {
+      throw new BadRequestException('Las cuentas organización siempre tienen el módulo Empresas');
+    }
+    Object.assign(tenant, rest);
+    tenant.features = withOrganizationFeatures(tenant.features, isOrganization);
+    if (parentTenantId !== undefined) {
+      tenant.parentTenantId = await this.resolveParentTenantId(parentTenantId, id);
+    }
     if (iconPath) tenant.iconPath = iconPath;
-    return this.tenantRepo.save(tenant);
+    const saved = await this.tenantRepo.save(tenant);
+    if (saved.features?.reclutamiento) await this.ensureRecruitmentFields(saved.id);
+    return saved;
+  }
+
+  /**
+   * Valida la cuenta padre. Vacío/null = sin padre. Debe existir, no puede ser
+   * la propia cuenta ni una de sus descendientes (evita ciclos).
+   */
+  private async resolveParentTenantId(parentId: string | null | undefined, selfId?: string): Promise<string | null> {
+    if (parentId == null || parentId === '' || parentId === 'null') return null;
+    if (selfId && parentId === selfId) {
+      throw new BadRequestException('Una cuenta no puede ser su propia cuenta padre');
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parentId)) {
+      throw new BadRequestException('La cuenta padre no existe');
+    }
+    const parent = await this.tenantRepo.findOne({ where: { id: parentId } });
+    if (!parent) throw new BadRequestException('La cuenta padre no existe');
+    if (selfId) {
+      const seen = new Set<string>();
+      let cursor: Tenant | null = parent;
+      while (cursor?.parentTenantId && !seen.has(cursor.id)) {
+        if (cursor.parentTenantId === selfId) {
+          throw new BadRequestException('La cuenta padre no puede ser una cuenta hija de esta cuenta');
+        }
+        seen.add(cursor.id);
+        cursor = await this.tenantRepo.findOne({ where: { id: cursor.parentTenantId } });
+      }
+    }
+    return parent.id;
   }
 
   /**

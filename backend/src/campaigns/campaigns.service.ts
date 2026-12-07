@@ -6,7 +6,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
 import { Campaign, SegmentGroup } from './campaign.entity';
-import { buildProjectConditionSql, isProjectField, parseProjectContactField, projectMembershipSql } from './segment-project-conditions';
+
 import { CampaignSend } from './campaign-send.entity';
 import { CampaignSendLog } from './campaign-send-log.entity';
 import { ClientRecord } from '../records/record.entity';
@@ -119,6 +119,12 @@ export class CampaignsService {
     // Solo se editan estos campos: la cuenta, los contadores y el estado de envío los gestiona el servidor.
     const EDITABLE = ['name', 'description', 'segments', 'channel', 'status', 'listId', 'messageTemplate', 'emailSubject', 'emailTemplateId', 'inboxId', 'whatsappTemplateName', 'whatsappTemplateLanguage', 'whatsappVariableMapping', 'whatsappTemplateCategory', 'callVoice', 'callRetries', 'callLeaveVoicemail', 'callAudioCode', 'maxSends', 'isRecurring', 'sendDate', 'sendTime', 'recurrenceDays', 'replyFlowId'];
     const changes = Object.fromEntries(Object.entries(data).filter(([k, v]) => EDITABLE.includes(k) && v !== undefined));
+    const current = await this.findOne(id);
+    if (current.purpose === 'network_invite' && ['channel', 'inboxId', 'whatsappTemplateName', 'whatsappTemplateLanguage', 'whatsappVariableMapping'].some((k) => k in changes)) {
+      const next = { ...current, ...changes } as Campaign;
+      if (next.channel !== 'whatsapp') throw new BadRequestException('Una invitación siempre se envía por WhatsApp con una plantilla de Meta.');
+      await this.assertMetaTemplate(current.tenantId, next.inboxId, next.whatsappTemplateName, next.whatsappTemplateLanguage, next.whatsappVariableMapping);
+    }
     if (Object.keys(changes).length) await this.campaignRepository.update(id, changes as any);
     const campaign = await this.findOne(id);
 
@@ -128,6 +134,32 @@ export class CampaignsService {
     }
 
     return campaign;
+  }
+
+  /**
+   * Comprueba que el canal sea de WhatsApp conectado con Meta (API oficial) en la cuenta y que la plantilla
+   * esté aprobada en ese canal, con todas sus variables asignadas. Devuelve la categoría de la plantilla.
+   */
+  async assertMetaTemplate(
+    tenantId: string,
+    inboxId: string | null | undefined,
+    name: string | null | undefined,
+    language: string | null | undefined,
+    mapping: Record<string, string> | null | undefined,
+  ): Promise<{ category: string }> {
+    const inbox = inboxId ? await this.inboxRepo.findOneBy({ id: inboxId }) : null;
+    if (!inbox || inbox.tenantId !== tenantId || inbox.channel !== 'whatsapp' || !inbox.wabaId || !inbox.accessToken) {
+      throw new BadRequestException('Elige un canal de WhatsApp de esta cuenta conectado con Meta (API oficial): la invitación se envía con una plantilla de Meta.');
+    }
+    if (!name) throw new BadRequestException('Elige la plantilla de Meta de la invitación.');
+    const templates = await this.whatsappService.getTemplates({ metaToken: inbox.accessToken, metaBusinessId: inbox.wabaId });
+    const tpl = templates.find((t) => t.name === name && (!language || t.language === language));
+    if (!tpl) throw new BadRequestException(`La plantilla «${name}» no está aprobada en el canal «${inbox.name}».`);
+    const body = (tpl.components || []).find((c: any) => c.type === 'BODY')?.text || '';
+    const vars: string[] = [...new Set<string>((body.match(/\{\{(\d+)\}\}/g) || []).map((m: string) => m.replace(/[{}]/g, '')))];
+    const missing = vars.filter((v) => !mapping?.[v]);
+    if (missing.length) throw new BadRequestException(`Asigna un campo a ${missing.map((v) => `{{${v}}}`).join(', ')} de la plantilla.`);
+    return { category: tpl.category };
   }
 
   async delete(id: string): Promise<{ deleted: boolean }> {
@@ -294,26 +326,6 @@ export class CampaignsService {
       for (let j = 0; j < group.conditions.length; j++) {
         const cond = group.conditions[j];
         const paramKey = `p_${i}_${j}`;
-        if (isProjectField(cond.field)) {
-          const contact = parseProjectContactField(cond.field);
-          if (contact) {
-            // Dato personal del formulario: vive en el contacto, que además debe estar en el proyecto.
-            const noValue = ['is_true', 'is_false', 'is_null', 'is_not_null'].includes(cond.operator);
-            if (!noValue && String(cond.value ?? '').trim() === '') continue;
-            const inner = this.buildConditionSql(this.fieldToColumn(contact.key), cond.operator, paramKey, contact.key);
-            if (!inner) continue;
-            const member = projectMembershipSql(paramKey, contact.projectId);
-            groupConditions.push(`(${member.sql} AND ${inner})`);
-            Object.assign(params, member.params, { [paramKey]: cond.value });
-            continue;
-          }
-          const projectCond = buildProjectConditionSql(cond.field, cond.operator, cond.value, paramKey);
-          if (projectCond) {
-            groupConditions.push(projectCond.sql);
-            Object.assign(params, projectCond.params);
-          }
-          continue;
-        }
         const col = this.fieldToColumn(cond.field);
 
         // Skip any condition with empty/null value (except boolean operators)

@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { BillingService } from '../billing/billing.service';
 import { BotsService } from '../bots/bots.service';
@@ -54,7 +56,23 @@ export class FlowAiService {
     private readonly config: ConfigService,
     private readonly billing: BillingService,
     private readonly bots: BotsService,
+    @Optional() @InjectDataSource() private readonly ds?: DataSource,
   ) {}
+  private readonly faqCache = new Map<string, { at: number; items: { question: string; answer: string }[] }>();
+  /** Preguntas frecuentes del proyecto de la cuenta (caché de 1 minuto; vacío si la cuenta no es reclutadora). */
+  private async projectFaq(tenantId: string): Promise<{ question: string; answer: string }[]> {
+    const hit = this.faqCache.get(tenantId);
+    if (hit && Date.now() - hit.at < 60_000) return hit.items;
+    let items: { question: string; answer: string }[] = [];
+    try {
+      const [row] = this.ds ? await this.ds.query(`SELECT faq FROM recruitment_project WHERE tenant_id = $1`, [tenantId]) : [];
+      items = Array.isArray(row?.faq) ? row.faq.filter((f: any) => typeof f?.question === 'string' && typeof f?.answer === 'string') : [];
+    } catch (err) {
+      this.logger.warn(`Preguntas frecuentes de ${tenantId}: ${(err as Error)?.message || err}`);
+    }
+    this.faqCache.set(tenantId, { at: Date.now(), items });
+    return items;
+  }
 
   private apiKey(): string | null {
     return this.config.get<string>('OPENROUTER_API_KEY') || null;
@@ -144,10 +162,11 @@ export class FlowAiService {
     if (!this.apiKey() || !(await this.canSpend(params.tenantId))) return null;
     const { config } = params;
     try {
+      const known = config.useProjectFaq ? { ...params.known, faq: await this.projectFaq(params.tenantId) } : params.known;
       const result = await this.bots.runFlowAgent({
         tenantId: params.tenantId,
         botId: config.source === 'bot' ? config.botId : null,
-        flowPrompt: buildAgentPrompt(config, params.known),
+        flowPrompt: buildAgentPrompt(config, known),
         messages: params.history.length
           ? params.history
           : [{ role: 'user', content: OPENING_CUE }],

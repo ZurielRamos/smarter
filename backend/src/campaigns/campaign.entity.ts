@@ -93,6 +93,13 @@ export class Campaign {
   @Column({ name: 'whatsapp_variable_mapping', type: 'jsonb', nullable: true })
   whatsappVariableMapping: Record<string, string>; // { "1": "nombreCompleto", "2": "ciudad" }
 
+  /**
+   * Para qué es la campaña. `network_invite`: invitación a un proyecto desde la base central; siempre
+   * por WhatsApp con un canal de Meta y una plantilla aprobada en ese canal.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  purpose: string | null;
+
   @Column({ name: 'whatsapp_template_category', type: 'varchar', nullable: true })
   whatsappTemplateCategory: string; // UTILITY, MARKETING, AUTHENTICATION
 

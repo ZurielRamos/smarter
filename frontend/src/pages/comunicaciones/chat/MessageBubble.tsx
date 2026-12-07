@@ -77,7 +77,7 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
         </div>
       )}
-      <div className={`${msg.messageType === "template" ? "max-w-[320px]" : msg.direction === "outbound" ? "max-w-[min(70%,400px)]" : "max-w-[min(40%,300px)]"} px-4 py-2.5 rounded-2xl text-sm break-words transition-shadow ${isActiveMatch ? "ring-2 ring-amber-400 ring-offset-1" : ""} ${msg.messageType === "template" ? "bg-green-50/90 border border-green-200 text-gray-800 dark:bg-green-500/10 dark:border-green-500/25 dark:text-green-50 rounded-br-md backdrop-blur-sm" : msg.messageType === "note" ? "bg-yellow-100/90 border border-yellow-200 text-yellow-900 dark:bg-yellow-500/10 dark:border-yellow-500/25 dark:text-yellow-100 rounded-br-md backdrop-blur-sm" : msg.direction === "outbound" ? "bg-brand-600/90 text-white rounded-br-md backdrop-blur-sm" : "bg-white/90 border border-gray-200 text-gray-800 dark:bg-secondary dark:border-border dark:text-secondary-foreground rounded-bl-md backdrop-blur-sm"}`}>
+      <div className={`relative ${msg.reactions?.length ? "mb-3" : ""} ${msg.messageType === "template" ? "max-w-[320px]" : msg.direction === "outbound" ? "max-w-[min(70%,400px)]" : "max-w-[min(40%,300px)]"} px-4 py-2.5 rounded-2xl text-sm break-words transition-shadow ${isActiveMatch ? "ring-2 ring-amber-400 ring-offset-1" : ""} ${msg.messageType === "template" ? "bg-green-50/90 border border-green-200 text-gray-800 dark:bg-green-500/10 dark:border-green-500/25 dark:text-green-50 rounded-br-md backdrop-blur-sm" : msg.messageType === "note" ? "bg-yellow-100/90 border border-yellow-200 text-yellow-900 dark:bg-yellow-500/10 dark:border-yellow-500/25 dark:text-yellow-100 rounded-br-md backdrop-blur-sm" : msg.direction === "outbound" ? "bg-brand-600/90 text-white rounded-br-md backdrop-blur-sm" : "bg-white/90 border border-gray-200 text-gray-800 dark:bg-secondary dark:border-border dark:text-secondary-foreground rounded-bl-md backdrop-blur-sm"}`}>
         {msg.messageType === "template" && <TemplateBubble msg={msg} />}
         {msg.messageType === "flow" && <FlowCompletedChip msg={msg} />}
         {msg.messageType === "note" && (
@@ -140,6 +140,16 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
         )}
         <MessageTimestamp msg={msg} />
+        {msg.reactions && msg.reactions.length > 0 && (
+          <div
+            className={`absolute -bottom-3 ${msg.direction === "outbound" ? "right-2" : "left-2"} flex items-center gap-0.5 rounded-full border border-border bg-background px-1.5 py-0.5 text-xs shadow-sm`}
+            aria-label="Reacciones"
+          >
+            {msg.reactions.map((r) => (
+              <span key={r.direction} title={r.direction === "inbound" ? displayName : "Tú"}>{r.emoji}</span>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

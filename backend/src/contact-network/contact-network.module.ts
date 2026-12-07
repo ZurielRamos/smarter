@@ -1,0 +1,22 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ProjectMember } from './entities/project-member.entity';
+import { ContactSyncQueue } from './entities/contact-sync-queue.entity';
+import { ContactNetworkService } from './contact-network.service';
+import { NetworkInviteService } from './network-invite.service';
+import { ContactNetworkWorker } from './contact-network.worker';
+import { ContactNetworkController } from './contact-network.controller';
+import { RecordsModule } from '../records/records.module';
+import { CampaignsModule } from '../campaigns/campaigns.module';
+
+/**
+ * Red de contactos: base central de personas en la organización, contactos locales en las cuentas
+ * proyecto y membresías. Interruptor: CONTACT_NETWORK_ENABLED (encendido por defecto).
+ */
+@Module({
+  imports: [TypeOrmModule.forFeature([ProjectMember, ContactSyncQueue]), RecordsModule, CampaignsModule],
+  controllers: [ContactNetworkController],
+  providers: [ContactNetworkService, ContactNetworkWorker, NetworkInviteService],
+  exports: [ContactNetworkService],
+})
+export class ContactNetworkModule {}

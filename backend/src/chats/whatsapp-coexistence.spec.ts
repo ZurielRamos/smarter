@@ -481,3 +481,19 @@ describe('runCoexistenceSync', () => {
     expect(res).toMatchObject({ ok: false, contacts: 'failed', history: 'ok' });
   });
 });
+
+describe('applyMessageReaction', () => {
+  const { applyMessageReaction } = jest.requireActual('./whatsapp-coexistence.util');
+
+  it('agrega, reemplaza y quita la reacción de cada lado', () => {
+    let r = applyMessageReaction(null, 'inbound', '👍');
+    expect(r).toHaveLength(1);
+    r = applyMessageReaction(r, 'outbound', '❤️');
+    expect(r.map((x: any) => x.emoji).sort()).toEqual(['❤️', '👍']);
+    r = applyMessageReaction(r, 'inbound', '😂');
+    expect(r.find((x: any) => x.direction === 'inbound').emoji).toBe('😂');
+    expect(r).toHaveLength(2);
+    r = applyMessageReaction(r, 'inbound', '');
+    expect(r.map((x: any) => x.direction)).toEqual(['outbound']);
+  });
+});

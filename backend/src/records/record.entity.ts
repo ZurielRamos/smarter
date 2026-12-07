@@ -55,6 +55,14 @@ export class ClientRecord {
   @Column({ name: 'document_number', type: 'varchar', nullable: true })
   documentNumber: string;
 
+  /**
+   * Contacto maestro de la organización (base central) al que corresponde este contacto de una
+   * cuenta proyecto. Lo asigna la red de contactos (contact-network) por número de documento.
+   */
+  @Index()
+  @Column({ name: 'master_record_id', type: 'uuid', nullable: true })
+  masterRecordId: string | null;
+
   @Column({ type: 'varchar', nullable: true })
   company: string;
 

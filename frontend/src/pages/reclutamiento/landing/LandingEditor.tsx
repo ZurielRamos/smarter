@@ -1,23 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ExternalLink, ImagePlus, Loader2, Monitor, Moon, Palette, Plus, Save, Sun, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
-import {
-  reclutamientoApi,
-  type LandingConfig,
-  type LandingImageSlot,
-  type LandingItem,
-  type LandingSectionId,
-  type RegistrationMode,
-} from "@/services/reclutamiento";
-import { Field, Segmented, Spinner, inputClass, primaryButton, secondaryButton } from "../shared";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ImagePlus, Loader2, Monitor, Moon, Palette, Plus, Save, Sun, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { reclutamientoApi, type FaqItem, type LandingConfig, type LandingImageSlot, type LandingItem, type LandingSectionId } from "@/services/reclutamiento";
+import { Field, Segmented, Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 import { useTenantId } from "../useTenantId";
 import { HERO_PRESETS, presetBackground } from "./heroPresets";
 import { IconPicker } from "./IconPicker";
 import { PALETTES, buildTheme, isHexColor, resolveDark, useSystemDark } from "./landingTheme";
 import { LandingView } from "./LandingView";
-
 const SECTION_LABELS: Record<LandingSectionId, { label: string; hint: string }> = {
   hero: { label: "Portada", hint: "Título, subtítulo, botón e imagen principal." },
   about: { label: "Sobre el proyecto", hint: "Qué es el proyecto y en qué consiste el trabajo." },
@@ -211,7 +203,6 @@ export interface LandingEditorCoreProps {
   /** Guarda la landing y devuelve la versión normalizada por el servidor. */
   onSave: (landing: LandingConfig) => Promise<LandingConfig>;
   upload: (slot: LandingImageSlot, file: File) => Promise<string>;
-  publicUrl: string;
   /** Nombre de la cuenta reclutadora: lo que reemplaza a `{{empresa}}`. */
   tenantName: string;
   /** Nombre que se muestra en el encabezado de la vista previa. */
@@ -219,12 +210,8 @@ export interface LandingEditorCoreProps {
   /** Solo en proyectos: reemplaza a `{{proyecto}}`. */
   projectName?: string;
   variablesHint: string;
-  /** Si el botón principal invita a registrarse (true) o a ingresar (false). */
-  registrationOpen: boolean;
-  /** Texto bajo el interruptor de publicación. */
-  publicationHint: (enabled: boolean) => ReactNode;
-  /** Controles propios de quien usa el editor, dentro de la tarjeta «Publicación». */
-  publicationExtra?: ReactNode;
+  /** Preguntas frecuentes del proyecto, para la vista previa (se editan en su propia sección). */
+  faq: FaqItem[];
 }
 
 /** Editor de una landing del portal: marca, secciones (activar, ordenar, editar) y publicación. Lo usan la landing general y la de cada proyecto. */
@@ -234,14 +221,11 @@ export function LandingEditorCore({
   initial,
   onSave,
   upload,
-  publicUrl,
   tenantName,
   headerName,
   projectName,
   variablesHint,
-  registrationOpen,
-  publicationHint,
-  publicationExtra,
+  faq,
 }: LandingEditorCoreProps) {
   const [landing, setLanding] = useState<LandingConfig>(initial);
   const [saving, setSaving] = useState(false);
@@ -276,7 +260,7 @@ export function LandingEditorCore({
       const saved = await onSave(next);
       setLanding(saved);
       setDirty(false);
-      toast.success(saved.enabled ? "Landing guardada y publicada" : "Landing guardada y despublicada");
+      toast.success("Landing guardada");
       return true;
     } catch (err) {
       const m = (err as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
@@ -308,7 +292,7 @@ export function LandingEditorCore({
       <div className="space-y-3">
         <Field label="Título"><input value={c.hero.title} maxLength={120} onChange={(e) => content("hero", { title: e.target.value })} className={inputClass} /></Field>
         <Field label="Subtítulo"><textarea rows={2} value={c.hero.subtitle} maxLength={300} onChange={(e) => content("hero", { subtitle: e.target.value })} className={inputClass} /></Field>
-        <Field label="Texto del botón" hint="Se muestra con el registro abierto. Con acceso por invitación el botón dice «Ingresar al portal».">
+        <Field label="Texto del botón">
           <input value={c.hero.ctaLabel} maxLength={40} onChange={(e) => content("hero", { ctaLabel: e.target.value })} className={inputClass} />
         </Field>
         <Segmented
@@ -405,24 +389,7 @@ export function LandingEditorCore({
     faq: (
       <div className="space-y-3">
         <Field label="Título"><input value={c.faq.title} maxLength={120} onChange={(e) => content("faq", { title: e.target.value })} className={inputClass} /></Field>
-        <div className="space-y-2">
-          {c.faq.items.map((q, i) => (
-            <div key={i} className="rounded-lg border border-border p-3">
-              <div className="flex items-start gap-2">
-                <div className="grid flex-1 gap-2">
-                  <input aria-label={`Pregunta ${i + 1}`} placeholder="Pregunta" value={q.question} maxLength={200} onChange={(e) => content("faq", { items: c.faq.items.map((x, j) => (j === i ? { ...x, question: e.target.value } : x)) })} className={inputClass} />
-                  <textarea aria-label={`Respuesta ${i + 1}`} placeholder="Respuesta" rows={2} value={q.answer} maxLength={1000} onChange={(e) => content("faq", { items: c.faq.items.map((x, j) => (j === i ? { ...x, answer: e.target.value } : x)) })} className={inputClass} />
-                </div>
-                <button type="button" aria-label={`Quitar pregunta ${i + 1}`} onClick={() => content("faq", { items: c.faq.items.filter((_, j) => j !== i) })} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-rose-500">
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
-          <button type="button" disabled={c.faq.items.length >= 12} onClick={() => content("faq", { items: [...c.faq.items, { question: "", answer: "" }] })} className={secondaryButton}>
-            <Plus className="h-3.5 w-3.5" /> Agregar pregunta
-          </button>
-        </div>
+        <p className="text-[11px] text-muted-foreground">Las preguntas y respuestas se administran en la sección «Preguntas frecuentes» del proyecto. Con la lista vacía, esta sección no se muestra.</p>
       </div>
     ),
     cta: (
@@ -459,33 +426,6 @@ export function LandingEditorCore({
         <div className={`${wide ? "w-[26rem] shrink-0 border-r border-border" : tab === "edit" ? "flex-1" : "hidden"} min-w-0 overflow-y-auto p-4`}>
           <div className="space-y-4">
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:bg-rose-500/15 dark:text-rose-200">{error}</p>}
-
-            <Card title="Publicación">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={landing.enabled}
-                  aria-label="Publicar la landing"
-                  disabled={saving}
-                  onClick={() => save({ ...landing, enabled: !landing.enabled })}
-                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${landing.enabled ? "bg-green-600" : "bg-gray-300 dark:bg-gray-600"}`}
-                >
-                  <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${landing.enabled ? "translate-x-5" : ""}`} />
-                </button>
-                <span className="text-sm font-medium text-foreground">{landing.enabled ? "Publicada" : "No publicada"}</span>
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
-              </div>
-              <p className="mt-2 text-[11px] text-muted-foreground">{publicationHint(landing.enabled)}</p>
-              <div className="mt-3 flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded-lg bg-muted px-3 py-2 text-xs text-foreground">{publicUrl}</code>
-                <a href={publicUrl} target="_blank" rel="noreferrer" aria-label="Abrir la página pública" className={secondaryButton}>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </div>
-              <p className="mt-2 text-[11px] text-muted-foreground">El interruptor se aplica al instante y guarda también los cambios pendientes. {landing.enabled && dirty ? "Tienes cambios sin guardar: se publican con «Guardar»." : ""}</p>
-              {publicationExtra}
-            </Card>
 
             <Card title="Marca" description={variablesHint}>
               <div className="space-y-4">
@@ -577,7 +517,7 @@ export function LandingEditorCore({
                 hint={
                   landing.brand.appearance === "auto"
                     ? "Cada visitante la ve en el modo de su dispositivo (ahora, el de este)."
-                    : "Todos la ven así, en la landing y en todo el portal. Se guarda con «Guardar»."
+                    : "Todos la ven así. Se guarda con «Guardar»."
                 }
               />
             </div>
@@ -589,9 +529,7 @@ export function LandingEditorCore({
               headerName={headerName}
               projectName={projectName}
               fallbackLogoUrl={null}
-              registrationOpen={registrationOpen}
-              onPrimary={() => undefined}
-              onLogin={() => undefined}
+              faq={faq}
             />
           </ScaledPreview>
           <p className="mt-3 text-center text-[11px] text-muted-foreground">Vista previa en vivo, con tus cambios sin guardar. Los botones no hacen nada aquí.</p>
@@ -601,45 +539,37 @@ export function LandingEditorCore({
   );
 }
 
-/** Landing general del portal de la cuenta: la que se ve en /r/<cuenta>. */
+/** Editor de la landing del proyecto de la cuenta. */
 export function LandingEditor() {
   const { slug } = useParams();
   const tenantId = useTenantId();
   const { user } = useAuth();
   const tenantName = user?.tenantRoles.find((tr) => tr.tenant.slug === slug)?.tenant.name ?? "Tu empresa";
-  const [data, setData] = useState<{ landing: LandingConfig; mode: RegistrationMode } | null>(null);
-  const [failed, setFailed] = useState(false);
-
+  const [data, setData] = useState<{ landing: LandingConfig; faq: FaqItem[]; projectName: string } | null>(null);
+  const [error, setError] = useState(false);
   useEffect(() => {
     if (!tenantId) return;
-    reclutamientoApi
-      .portalConfig(tenantId)
-      .then((r) => setData({ landing: r.config.landing, mode: r.config.registration.mode }))
-      .catch(() => {
-        setFailed(true);
-        toast.error("No se pudo cargar la landing");
-      });
+    let alive = true;
+    Promise.all([reclutamientoApi.getLanding(tenantId), reclutamientoApi.getFaq(tenantId), reclutamientoApi.getProject(tenantId)])
+      .then(([landing, faq, project]) => alive && setData({ landing, faq, projectName: project.name }))
+      .catch(() => alive && setError(true));
+    return () => {
+      alive = false;
+    };
   }, [tenantId]);
-
-  if (failed) return <div className="flex-1 p-8 text-center text-sm text-muted-foreground">No se pudo cargar la landing.</div>;
-  if (!data) return <div className="flex-1"><Spinner /></div>;
+  if (error) return <p className="p-5 text-sm text-red-600">No se pudo cargar la landing</p>;
+  if (!data) return <Spinner />;
   return (
     <LandingEditorCore
-      title="Landing del portal"
-      subtitle="Página de presentación que ven las personas antes de registrarse."
+      title="Landing"
+      subtitle="Página de presentación del proyecto"
       initial={data.landing}
       onSave={(l) => reclutamientoApi.saveLanding(tenantId, l)}
       upload={(slot, file) => reclutamientoApi.uploadLandingImage(tenantId, slot, file)}
-      publicUrl={`${window.location.origin}/r/${slug}`}
       tenantName={tenantName}
-      variablesHint="Usa {{empresa}} en cualquier texto para mostrar el nombre de tu cuenta."
-      registrationOpen={data.mode === "open"}
-      publicationHint={(enabled) => (
-        <>
-          {enabled ? "Quien abra la dirección del portal verá esta landing." : "Quien abra la dirección del portal verá solo la pantalla de acceso."}{" "}
-          {data.mode === "open" ? "El registro está abierto." : "El acceso es solo por invitación; cámbialo en «Portal de registro»."}
-        </>
-      )}
+      projectName={data.projectName || tenantName}
+      faq={data.faq}
+      variablesHint="Usa {{empresa}} para el nombre de tu cuenta y {{proyecto}} para el del proyecto en cualquier texto."
     />
   );
 }

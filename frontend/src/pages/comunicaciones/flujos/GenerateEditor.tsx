@@ -1,4 +1,3 @@
-import { useContext } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NumberField } from "@/components/ui/number-field";
@@ -8,7 +7,6 @@ import { ReplaceToggle } from "./ReplaceToggle";
 import { AiModePicker } from "./AiModePicker";
 import { CommaListInput } from "./CommaListInput";
 import { VariableTextarea } from "./VariableField";
-import { FlowEditorContext } from "./editorContext";
 import { VARIABLE_GROUP_LABELS, type VariableOption } from "./variables";
 import {
   CREATIVITY_OPTIONS,
@@ -48,7 +46,6 @@ const cleanVariable = (v: string) => v.replace(/[^\w]/g, "").slice(0, 50);
 
 /** Editor del nodo «Generación IA». */
 export function GenerateEditor({ nodeId, data, set, options }: Props) {
-  const { recruitment } = useContext(FlowEditorContext);
   const g: FlowAiGenerateConfig = data.generate ?? defaultGenerateConfig();
   const setG = (patch: Partial<FlowAiGenerateConfig>) => set({ generate: { ...g, ...patch } });
   const ctx: FlowAiGenerateContext = g.context ?? {};
@@ -198,14 +195,6 @@ export function GenerateEditor({ nodeId, data, set, options }: Props) {
           label="Todas las variables del flujo"
           description="Respuestas y valores guardados hasta este punto."
         />
-        {recruitment && (
-          <Toggle
-            checked={!!ctx.projects}
-            onChange={(v) => setCtx({ projects: v || undefined })}
-            label="Proyectos del contacto"
-            description="Proyectos de reclutamiento en los que está, con su estado y perfil."
-          />
-        )}
         <p className={hintClass}>El nombre del contacto y el canal siempre se incluyen.</p>
       </Section>
 

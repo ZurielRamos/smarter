@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
-import { ModalShell, inputClass, secondaryButton } from "../shared";
+import { ModalShell, inputClass, secondaryButton } from "@/components/FormKit";
 import { getLandingIcon, searchLandingIcons } from "./landingIcons";
 
 /** Botón con el icono actual que abre un buscador para elegir otro. */

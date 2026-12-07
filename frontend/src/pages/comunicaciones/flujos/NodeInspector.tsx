@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { FlowEditorContext, VariableInsertContext, type VariableInsertContextValue, type VariableInsertTarget } from "./editorContext";
+import { VariableInsertContext, type VariableInsertContextValue, type VariableInsertTarget } from "./editorContext";
 import { ExternalLink, FileText, Loader2, Maximize2, Minimize2, Phone, Plus, Trash2, Upload, X } from "lucide-react";
 import { useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -14,7 +14,7 @@ import { TimeoutEditor } from "./TimeoutEditor";
 import { supportsTimeout } from "./timeout";
 import { CommaListInput } from "./CommaListInput";
 import { AgentEditor } from "./AgentEditor";
-import { ProjectAnswersFields } from "./ProjectAnswersFields";
+
 import { GenerateEditor } from "./GenerateEditor";
 import { HttpEditor } from "./HttpEditor";
 import { FlowSelect } from "./FlowSelect";
@@ -23,7 +23,6 @@ import { usedVariables, type NodeScope, type ScopeNode } from "./flowScope";
 import { optionLabel } from "./conditions";
 import {
   ACTION_LABELS,
-  PROJECT_ACTIONS,
   HEADER_ACCEPT,
   HEADER_TYPE_LABELS,
   MAX_ACTION_BUTTONS,
@@ -935,13 +934,7 @@ function ActionFields({
     .map((o) => ({ value: o.key, label: o.label, hint: o.key, group: VARIABLE_GROUP_LABELS[o.group] }));
   const update = (i: number, patch: Partial<FlowAction>) =>
     set({ actions: actions.map((a, idx) => (idx === i ? { ...a, ...patch } : a)) });
-  const { recruitment } = useContext(FlowEditorContext);
-  // Las acciones de proyecto solo se ofrecen con Reclutamiento; una ya guardada se sigue mostrando.
-  const typeOptions = (current: FlowActionType) =>
-    Object.entries(ACTION_LABELS)
-      .filter(([v]) => !PROJECT_ACTIONS.has(v as FlowActionType) || !!recruitment || v === current)
-      .map(([v, l]) => ({ value: v, label: l }));
-  const ROLE_LABELS: Record<string, string> = { participant: "Participante", surveyor: "Encuestador", moderator: "Moderador" };
+  const typeOptions = Object.entries(ACTION_LABELS).map(([v, l]) => ({ value: v, label: l }));
 
   return (
     <div className="space-y-3">
@@ -952,15 +945,8 @@ function ActionFields({
               compact
               aria-label={`Tipo de acción ${i + 1}`}
               value={a.type}
-              onChange={(v) =>
-                update(i, {
-                  type: v as FlowActionType,
-                  ...(PROJECT_ACTIONS.has(v as FlowActionType) ? {} : { projectId: undefined, role: undefined, status: undefined }),
-                  // Cada acción de proyecto tiene sus propios datos.
-                  ...(v !== "set_project_answers" ? { answers: undefined } : { role: undefined, status: undefined }),
-                })
-              }
-              options={typeOptions(a.type)}
+              onChange={(v) => update(i, { type: v as FlowActionType })}
+              options={typeOptions}
             />
             <button
               type="button"
@@ -1031,20 +1017,6 @@ function ActionFields({
             />
           )}
 
-          {a.type === "set_project_answers" &&
-            (recruitment ? (
-              <ProjectAnswersFields action={a} tenantId={tenantId} projects={recruitment.projects} onChange={(patch) => update(i, patch)} />
-            ) : (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300">Para editar esta acción, la cuenta necesita Reclutamiento activo y tu rol debe ser propietario o administrador.</p>
-            ))}
-          {(a.type === "add_to_project" || a.type === "set_project_status") && (
-            <ProjectActionFields
-              action={a}
-              recruitment={recruitment ?? null}
-              roleLabels={ROLE_LABELS}
-              onChange={(patch) => update(i, patch)}
-            />
-          )}
           {(a.type === "handoff" || a.type === "resolve") && (
             <p className="text-[11px] text-muted-foreground">
               {a.type === "handoff"
@@ -1067,72 +1039,6 @@ function ActionFields({
   );
 }
 
-/** Campos de «Agregar a proyecto» y «Cambiar estado en proyecto». */
-function ProjectActionFields({
-  action: a,
-  recruitment,
-  roleLabels,
-  onChange,
-}: {
-  action: FlowAction;
-  recruitment: { projects: Array<{ id: string; name: string; status: string; roles: string[]; defaultRole: string }>; states: Array<{ key: string; label: string; help: string }> } | null;
-  roleLabels: Record<string, string>;
-  onChange: (patch: Partial<FlowAction>) => void;
-}) {
-  if (!recruitment) {
-    return <p className="text-[11px] text-amber-700 dark:text-amber-300">Para editar esta acción, la cuenta necesita Reclutamiento activo y tu rol debe ser propietario o administrador.</p>;
-  }
-  const isAdd = a.type === "add_to_project";
-  const project = recruitment.projects.find((p) => p.id === a.projectId);
-  const projectOptions = recruitment.projects
-    .filter((p) => p.status !== "ended" || p.id === a.projectId)
-    .map((p) => ({ value: p.id, label: p.name, hint: p.status === "active" ? undefined : p.status === "paused" ? "Pausado" : p.status === "draft" ? "Borrador" : "Terminado" }));
-  const state = recruitment.states.find((s) => s.key === a.status);
-  return (
-    <div className="space-y-2">
-      <FlowSelect
-        compact
-        searchable={projectOptions.length > 8}
-        aria-label="Proyecto"
-        value={a.projectId || ""}
-        onChange={(v) => {
-          const next = recruitment.projects.find((p) => p.id === v);
-          // Al cambiar de proyecto, un perfil que el nuevo no acepta vuelve al de entrada.
-          onChange({ projectId: v, ...(a.role && next && !next.roles.includes(a.role) ? { role: undefined } : {}) });
-        }}
-        placeholder={projectOptions.length ? "Selecciona un proyecto…" : "La cuenta no tiene proyectos"}
-        options={[...(a.projectId && !project ? [{ value: a.projectId, label: "(proyecto eliminado)" }] : []), ...projectOptions]}
-      />
-      {isAdd && project && project.roles.length > 1 && (
-        <FlowSelect
-          compact
-          aria-label="Perfil"
-          value={a.role || ""}
-          onChange={(v) => onChange({ role: (v || undefined) as FlowAction["role"] })}
-          options={[
-            { value: "", label: `Perfil de entrada del proyecto (${roleLabels[project.defaultRole]})` },
-            ...project.roles.map((r) => ({ value: r, label: roleLabels[r] })),
-          ]}
-        />
-      )}
-      <FlowSelect
-        compact
-        aria-label={isAdd ? "Estado de entrada" : "Estado nuevo"}
-        value={a.status || ""}
-        onChange={(v) => onChange({ status: v || undefined })}
-        placeholder={isAdd ? undefined : "Selecciona el estado…"}
-        options={[...(isAdd ? [{ value: "", label: "Nuevo (por defecto)" }] : []), ...recruitment.states.map((s) => ({ value: s.key, label: s.label }))]}
-      />
-      <p className="text-[11px] text-muted-foreground">
-        {state?.help ? `${state.help} ` : ""}
-        {isAdd
-          ? "Usa el contacto de la conversación. Si ya está en el proyecto, no cambia nada."
-          : "Solo cambia el estado si el contacto ya está en el proyecto; si no, no hace nada."}{" "}
-        Cada resultado queda como nota interna en la conversación.
-      </p>
-    </div>
-  );
-}
 
 /** Cómo avisar que llegó el evento: endpoint de la API y ejemplo. */
 function WaitEventFields({

@@ -24,8 +24,10 @@ import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { api } from "@/services/api";
 import { ModelSelector } from "@/components/ModelSelector";
+import { SurveySyncCard } from "./SurveySyncCard";
+
 import { MANAGEABLE_MODULES, isModuleEnabled } from "@/config/modules";
-import { LayoutGrid, Loader2 as Spinner, Check } from "lucide-react";
+import { LayoutGrid, Loader2 as Spinner, Check, Building2 } from "lucide-react";
 
 const WhatsAppIcon = ({ className }: { className?: string }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
@@ -58,6 +60,7 @@ interface TenantDetail {
   iconPath: string | null;
   isActive: boolean;
   isDev: boolean;
+  isOrganization?: boolean;
   maxAgents: number;
   features: TenantFeatures | null;
   createdAt: string;
@@ -256,6 +259,25 @@ export function AdminAccountDetail() {
     }
   };
 
+  // Cuenta Organización: se guarda al instante desde la tarjeta «Tipo de cuenta».
+  const [savingOrg, setSavingOrg] = useState(false);
+  const toggleOrganization = async (value: boolean) => {
+    if (!tenantId) return;
+    setSavingOrg(true);
+    setTenant((prev) => (prev ? { ...prev, isOrganization: value } : prev));
+    try {
+      const { data } = await api.patch<TenantDetail>(`/tenants/${tenantId}`, { isOrganization: value });
+      // Al marcarla como organización, el servidor activa Empresas.
+      setTenant((prev) => (prev ? { ...prev, isOrganization: data.isOrganization, features: data.features } : prev));
+      toast.success(value ? "Cuenta marcada como organización. Empresas queda activo." : "Cuenta ya no es organización");
+    } catch {
+      setTenant((prev) => (prev ? { ...prev, isOrganization: !value } : prev));
+      toast.error("No se pudo actualizar la cuenta");
+    } finally {
+      setSavingOrg(false);
+    }
+  };
+
   const openCostModal = async () => {
     setShowMore(false);
     try {
@@ -408,6 +430,11 @@ export function AdminAccountDetail() {
               Desarrollo
             </span>
           )}
+          {tenant.isOrganization && (
+            <span className="text-xs px-2.5 py-1 rounded-full font-medium bg-blue-500/20 text-blue-300">
+              Organización
+            </span>
+          )}
 
           {/* More button */}
           <div className="relative" ref={moreRef}>
@@ -487,6 +514,43 @@ export function AdminAccountDetail() {
           </div>
         </div>
 
+        {/* Tipo de cuenta */}
+        <div className="bg-card rounded-xl border border-border p-5 mb-6">
+          <h3 className="text-sm font-semibold text-foreground mb-4 flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-muted-foreground" />
+            Tipo de cuenta
+          </h3>
+          <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/50">
+            <div className="min-w-0 pr-2">
+              <p className="text-sm font-medium text-foreground">Cuenta Organización</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Marca esta cuenta como organización</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!!tenant.isOrganization}
+              aria-label="Cuenta Organización"
+              disabled={savingOrg}
+              onClick={() => toggleOrganization(!tenant.isOrganization)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 disabled:opacity-60 ${
+                tenant.isOrganization ? "bg-brand-600" : "bg-gray-300 dark:bg-gray-600"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-card transition-transform shadow-sm ${
+                  tenant.isOrganization ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+          {tenant.isOrganization && tenantId && (
+            <SurveySyncCard
+              tenantId={tenantId}
+              features={tenant.features}
+              onFeaturesChange={(features) => setTenant((prev) => (prev ? { ...prev, features } : prev))}
+            />
+          )}
+        </div>
         {/* Módulos */}
         <div className="bg-card rounded-xl border border-border p-5 mb-6">
           <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
@@ -509,8 +573,26 @@ export function AdminAccountDetail() {
             </div>
 
             {MANAGEABLE_MODULES.map((mod) => {
-              const enabled = isModuleEnabled(mod, tenant.features);
+              // Las cuentas organización registran a sus clientes en Empresas: no se puede apagar.
+              const locked = mod.key === "companies" && !!tenant.isOrganization;
+              const enabled = locked || isModuleEnabled(mod, tenant.features);
               const saving = savingModule === mod.key;
+              if (locked) {
+                return (
+                  <div
+                    key={mod.key}
+                    className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/50"
+                  >
+                    <div className="min-w-0 pr-2">
+                      <p className="text-sm font-medium text-foreground">{mod.label}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">Siempre activo en cuentas organización</p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-green-600 shrink-0">
+                      <Check className="h-3.5 w-3.5" /> Activo
+                    </span>
+                  </div>
+                );
+              }
               return (
                 <div
                   key={mod.key}
@@ -706,7 +788,7 @@ export function AdminAccountDetail() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
               transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              className="rounded-2xl w-full max-w-md border border-white/15 shadow-[0_0_15px_rgba(255,255,255,0.05)]"
+              className="rounded-2xl w-full max-w-3xl border border-white/15 shadow-[0_0_15px_rgba(255,255,255,0.05)]"
               style={{
                 background: 'linear-gradient(135deg, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.6) 100%)',
                 backdropFilter: 'blur(20px)',
@@ -725,6 +807,8 @@ export function AdminAccountDetail() {
               </div>
 
               <div className="p-6 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-4">
                 {/* Name */}
                 <div>
                   <label className="block text-sm font-medium text-foreground mb-1.5">Nombre de la cuenta</label>
@@ -770,8 +854,9 @@ export function AdminAccountDetail() {
                   </button>
                 </div>
 
+                </div>
                 {/* Plan de créditos */}
-                <div className="pt-4 border-t border-border">
+                <div>
                   <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Plan de créditos</p>
                   <div className="space-y-4">
                     <div>
@@ -809,6 +894,7 @@ export function AdminAccountDetail() {
                   </div>
                 </div>
 
+                </div>
                 {/* Actions */}
                 <div className="flex justify-end gap-3 pt-4 border-t border-border">
                   <button

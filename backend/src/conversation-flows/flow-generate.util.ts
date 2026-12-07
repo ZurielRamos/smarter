@@ -64,7 +64,7 @@ export interface GenerateInput {
   /** Datos elegidos (clave → valor), solo los que tienen valor */
   data: Record<string, string>;
   history: GenerateHistoryMessage[];
-  projects: { proyecto: string; estado: string; perfil: string }[];
+
 }
 
 export interface GeneratePrompt {
@@ -132,7 +132,7 @@ export function buildGeneratePrompt(
     info.datos = Object.fromEntries(
       Object.entries(input.data).map(([k, v]) => [k, v.slice(0, VALUE_MAX)]),
     );
-  if (input.projects.length) info.proyectos = input.projects;
+
   if (input.history.length)
     info.conversacion = input.history.map((m) => ({
       de: m.from,

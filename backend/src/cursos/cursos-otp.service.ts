@@ -17,6 +17,14 @@ const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutos
 const MAX_ATTEMPTS = 5;
 
 export type OtpChannel = 'email' | 'phone';
+/** Configuración de verificación de un portal (Academy usa `tenant.academyConfig`; la organización la suya). */
+export interface PortalOtpConfig {
+  verificationChannel?: 'email' | 'phone' | 'both';
+  emailTemplate?: { subject?: string; body?: string };
+  whatsappInboxId?: string;
+  whatsappTemplateName?: string;
+  whatsappLanguage?: string;
+}
 
 @Injectable()
 export class CursosOtpService {
@@ -37,7 +45,16 @@ export class CursosOtpService {
     channel: OtpChannel,
     destinationRaw: string,
   ): Promise<{ otpId: string; channel: OtpChannel; maskedDestination: string; expiresInSec: number }> {
-    const cfg = tenant.academyConfig || {};
+    return this.requestWithConfig(tenant, (tenant.academyConfig || {}) as PortalOtpConfig, channel, destinationRaw);
+  }
+  /** OTP de un portal con su propia configuración de verificación. */
+  async requestWithConfig(
+    tenant: Tenant,
+    cfg: PortalOtpConfig,
+    channel: OtpChannel,
+    destinationRaw: string,
+    defaultEmailBody = 'Tu código de acceso al portal de cursos es: {{code}}\n\nExpira en 10 minutos.',
+  ): Promise<{ otpId: string; channel: OtpChannel; maskedDestination: string; expiresInSec: number }> {
     const allowed = cfg.verificationChannel || 'both';
     if (allowed !== 'both' && allowed !== channel) {
       throw new BadRequestException('Canal de verificación no permitido');
@@ -66,9 +83,9 @@ export class CursosOtpService {
     );
 
     if (channel === 'email') {
-      await this.sendPortalEmail(cfg.emailTemplate, destination, code);
+      await this.sendPortalEmail(cfg.emailTemplate, destination, code, defaultEmailBody);
     } else {
-      await this.sendPortalWhatsApp(tenant, destination, code);
+      await this.sendPortalWhatsApp(tenant, cfg, destination, code);
     }
 
     return {
@@ -83,9 +100,10 @@ export class CursosOtpService {
     tpl: { subject?: string; body?: string } | undefined,
     to: string,
     code: string,
+    defaultBody: string,
   ): Promise<void> {
     const subject = (tpl?.subject || 'Tu código de acceso').replace(/\{\{\s*code\s*\}\}/gi, code);
-    const body = (tpl?.body || 'Tu código de acceso al portal de cursos es: {{code}}\n\nExpira en 10 minutos.')
+    const body = (tpl?.body || defaultBody)
       .replace(/\{\{\s*code\s*\}\}/gi, code);
     const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;line-height:1.6;color:#1f2937;">
       ${body.split('\n').map((l) => this.escapeHtml(l)).join('<br/>')}
@@ -99,8 +117,7 @@ export class CursosOtpService {
     }
   }
 
-  private async sendPortalWhatsApp(tenant: Tenant, phone: string, code: string): Promise<void> {
-    const cfg = tenant.academyConfig || {};
+  private async sendPortalWhatsApp(tenant: Tenant, cfg: PortalOtpConfig, phone: string, code: string): Promise<void> {
     if (!cfg.whatsappInboxId || !cfg.whatsappTemplateName) {
       throw new BadRequestException('La verificación por WhatsApp no está configurada');
     }
@@ -212,9 +229,9 @@ export class CursosOtpService {
    * Valida un OTP. Devuelve el canal y el destino normalizado si es correcto,
    * para que el servicio de cursos busque/atribuya el contacto.
    */
-  async verify(otpId: string, code: string): Promise<{ channel: OtpChannel; destination: string }> {
+  async verify(otpId: string, code: string, tenantId?: string): Promise<{ channel: OtpChannel; destination: string }> {
     const otp = await this.otpRepo.findOne({ where: { id: otpId } });
-    if (!otp) throw new BadRequestException('Código no encontrado. Solicita uno nuevo');
+    if (!otp || (tenantId && otp.tenantId !== tenantId)) throw new BadRequestException('Código no encontrado. Solicita uno nuevo');
     if (otp.verifiedAt) throw new BadRequestException('Este código ya fue utilizado');
     if (otp.expiresAt.getTime() < Date.now()) {
       throw new BadRequestException('El código expiró. Solicita uno nuevo');

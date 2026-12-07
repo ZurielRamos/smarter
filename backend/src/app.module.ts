@@ -32,10 +32,12 @@ import { ConversationFlowsModule } from './conversation-flows/conversation-flows
 import { SurveysModule } from './surveys/surveys.module';
 import { BrandingModule } from './branding/branding.module';
 import { CursosModule } from './cursos/cursos.module';
+import { OrgPortalModule } from './org-portal/org-portal.module';
 import { LegalModule } from './legal/legal.module';
 import { AutomatizacionesModule } from './automatizaciones/automatizaciones.module';
 import { ReclutamientoModule } from './reclutamiento/reclutamiento.module';
 import { CompaniesModule } from './companies/companies.module';
+import { ContactNetworkModule } from './contact-network/contact-network.module';
 
 @Module({
   imports: [
@@ -100,10 +102,12 @@ import { CompaniesModule } from './companies/companies.module';
     SurveysModule,
     BrandingModule,
     CursosModule,
+    OrgPortalModule,
     LegalModule,
     AutomatizacionesModule,
     ReclutamientoModule,
     CompaniesModule,
+    ContactNetworkModule,
   ],
   providers: [
     {

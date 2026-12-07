@@ -151,6 +151,11 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(`conversation:${conversationId}`).emit('message_status', { messageId, status });
   }
 
+  /** Notify about reaction changes on a message */
+  emitMessageReaction(conversationId: string, messageId: string, reactions: any[]) {
+    this.server.to(`conversation:${conversationId}`).emit('message_reaction', { messageId, reactions });
+  }
+
   /** ¿Alguien sigue en vivo el flujo de esta conversación? */
   hasFlowWatchers(conversationId: string): boolean {
     return !!this.server?.sockets?.adapter?.rooms?.get(

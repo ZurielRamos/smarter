@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { useAuth } from "@/context/AuthContext";
+import { reclutamientoApi } from "@/services/reclutamiento";
 import { Bot as BotIcon, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NumberField } from "@/components/ui/number-field";
@@ -49,6 +52,10 @@ export function AgentEditor({ nodeId, data, set, options, tenantId }: Props) {
   const agent: FlowAgentConfig = data.agent ?? { source: "custom", outcomes: [] };
   const setAgent = (patch: Partial<FlowAgentConfig>) => set({ agent: { ...agent, ...patch } });
   const bots = useBots(tenantId);
+  const { slug } = useParams();
+  const { user } = useAuth();
+  const isRecruitment = !!user?.tenantRoles.find((tr) => tr.tenantId === tenantId)?.tenant.features?.reclutamiento;
+  const faqCount = useProjectFaqCount(isRecruitment ? tenantId : undefined);
   const crmOptions: SelectOption[] = [
     { value: "", label: "No guardar en el CRM" },
     ...options
@@ -152,6 +159,26 @@ export function AgentEditor({ nodeId, data, set, options, tenantId }: Props) {
           )}
         </div>
 
+        {isRecruitment && (
+          <div className="rounded-lg border border-border p-3">
+            <Toggle
+              checked={!!agent.useProjectFaq}
+              onChange={(v) => setAgent({ useProjectFaq: v || undefined })}
+              label="Usar las preguntas frecuentes del proyecto"
+              description="Se suman a las instrucciones como base de conocimiento: la IA responde con ellas y no inventa lo que no esté ahí. Siempre usa las vigentes del proyecto."
+            />
+            <p className={hintClass}>
+              {faqCount === null
+                ? "Cargando preguntas frecuentes…"
+                : faqCount === 0
+                  ? "El proyecto aún no tiene preguntas frecuentes. "
+                  : `El proyecto tiene ${faqCount} pregunta${faqCount === 1 ? "" : "s"} frecuente${faqCount === 1 ? "" : "s"}. `}
+              <Link to={`/${slug}/reclutamiento/preguntas`} className="font-medium text-brand-600 hover:underline">
+                Editarlas
+              </Link>
+            </p>
+          </div>
+        )}
         <div>
           <label className={labelClass} htmlFor={`${nodeId}-first`}>
             Primer mensaje (opcional)
@@ -395,6 +422,22 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+/** Cuántas preguntas frecuentes tiene el proyecto de la cuenta (null mientras carga o si no aplica). */
+function useProjectFaqCount(tenantId?: string): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!tenantId) return;
+    let alive = true;
+    reclutamientoApi
+      .getFaq(tenantId)
+      .then((items) => alive && setCount(items.length))
+      .catch(() => alive && setCount(0));
+    return () => {
+      alive = false;
+    };
+  }, [tenantId]);
+  return count;
+}
 /** Bots conversacionales del tenant (null mientras carga). */
 function useBots(tenantId?: string): BotSummary[] | null {
   const [bots, setBots] = useState<BotSummary[] | null>(null);

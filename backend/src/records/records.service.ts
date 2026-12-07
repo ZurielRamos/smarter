@@ -17,17 +17,7 @@ import {
   stripReadOnlyRecordFields,
 } from './attribution-fields';
 import { customDataText } from './sql-safe';
-import {
-  PROJECT_FILTER,
-  PROJECT_STATUS_FILTER,
-  isUuid,
-  parseProjectStatusValue,
-  parseRecordFilters,
-  projectGroupId,
-  projectMembershipSql,
-  projectStatusSql,
-  type RecordFilter,
-} from './record-filters';
+import { isUuid, parseRecordFilters, type RecordFilter } from './record-filters';
 import { PhoneValidator } from '../etl/validators/phone.validator';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -506,18 +496,13 @@ export class RecordsService {
     };
   }
 
-  /** Expresión SQL del valor por el que se agrupa el tablero (columna, campo personalizado o estado en un proyecto). */
+  /** Expresión SQL del valor por el que se agrupa el tablero (columna o campo personalizado). */
   private kanbanGroupExpr(groupBy: string): string {
-    const projectId = projectGroupId(groupBy);
-    if (projectId) return projectStatusSql('groupProjectId');
     if (this.QUERY_COLUMNS.has(groupBy)) return `client.${this.toSnakeCase(groupBy)}`;
     return customDataText('client', this.customDataKey(groupBy));
   }
 
-  private kanbanGroupParams(groupBy: string): Record<string, string> {
-    const projectId = projectGroupId(groupBy);
-    return projectId ? { groupProjectId: projectId } : {};
-  }
+
 
   async getKanbanColumn(
     tenantId: string,
@@ -535,13 +520,9 @@ export class RecordsService {
     // Mismos filtros que la tabla (dueño y filtros avanzados).
     const qb = this.buildFilterQuery(tenantId, filters, assignedTo, assignedTeamId);
     const expr = this.kanbanGroupExpr(groupBy);
-    const projectId = projectGroupId(groupBy);
-    qb.setParameters(this.kanbanGroupParams(groupBy));
-
-    // Columna: valor exacto o «Sin valor». Por proyecto solo aparecen quienes están en él.
+    // Columna: valor exacto o «Sin valor».
     if (columnValue === '__unassigned__') {
-      if (projectId) qb.andWhere('1 = 0');
-      else qb.andWhere(`(${expr} IS NULL OR ${expr} = '')`);
+      qb.andWhere(`(${expr} IS NULL OR ${expr} = '')`);
     } else {
       qb.andWhere(`${expr} = :columnValue`, { columnValue });
     }
@@ -566,24 +547,13 @@ export class RecordsService {
       .take(Math.min(Math.max(limit, 1), 100))
       .getManyAndCount();
 
-    // Por proyecto, cada tarjeta lleva su prospecto para poder moverla de estado.
-    if (projectId && data.length) {
-      const rows: Array<{ id: string; record_id: string }> = await this.recordRepository.query(
-        `SELECT id, record_id FROM project_prospects WHERE tenant_id = $1 AND project_id = $2 AND record_id = ANY($3::uuid[])`,
-        [tenantId, projectId, data.map((r) => r.id)],
-      );
-      const byRecord = new Map(rows.map((r) => [r.record_id, r.id]));
-      for (const r of data) (r as any).projectProspectId = byRecord.get(r.id) ?? null;
-    }
-
     return { data, total };
   }
 
   async getKanbanCounts(tenantId: string, groupBy: string, assignedTo?: string, assignedTeamId?: string, filters?: RecordFilter[]): Promise<Record<string, number>> {
     const qb = this.buildFilterQuery(tenantId, filters, assignedTo, assignedTeamId);
     const expr = this.kanbanGroupExpr(groupBy);
-    qb.setParameters(this.kanbanGroupParams(groupBy));
-    if (projectGroupId(groupBy)) qb.andWhere(`${expr} IS NOT NULL`);
+
     const results: Array<{ value: string | null; count: string }> = await qb
       .select(expr, 'value')
       .addSelect('COUNT(*)', 'count')
@@ -656,32 +626,13 @@ export class RecordsService {
    * Filtros avanzados. Cada columna se compara según su tipo real (texto,
    * número, sí/no, uuid, fecha o lista de etiquetas) para que ningún operador
    * produzca un error de SQL; los campos personalizados son texto dentro de
-   * custom_data. `__project` y `__project_status` son los filtros de Reclutamiento.
+   * custom_data.
    */
   private applyFilters(qb: any, rawFilters: Array<{ field: string; operator: string; value: string }>): void {
     const filters = parseRecordFilters(rawFilters) ?? [];
     filters.forEach((f, idx) => {
       const paramKey = `fv_${idx}`;
       const value = (f.value ?? '').trim();
-
-      if (f.field === PROJECT_FILTER) {
-        if (!value) return;
-        if (!isUuid(value)) throw new BadRequestException('Proyecto inválido en el filtro');
-        const inProject = projectMembershipSql(paramKey);
-        if (f.operator === 'in_project' || f.operator === 'equals') qb.andWhere(inProject, { [paramKey]: value });
-        else if (f.operator === 'not_in_project' || f.operator === 'not_equals') qb.andWhere(`NOT ${inProject}`, { [paramKey]: value });
-        return;
-      }
-      if (f.field === PROJECT_STATUS_FILTER) {
-        if (!value) return;
-        const { projectId, statuses } = parseProjectStatusValue(value);
-        const params = { [paramKey]: projectId, [`${paramKey}_s`]: statuses };
-        // «No está en»: está en el proyecto pero en otro estado.
-        if (f.operator === 'equals') qb.andWhere(projectMembershipSql(paramKey, `${paramKey}_s`), params);
-        else if (f.operator === 'not_equals')
-          qb.andWhere(`(${projectMembershipSql(paramKey)} AND NOT ${projectMembershipSql(paramKey, `${paramKey}_s`)})`, params);
-        return;
-      }
 
       const isCustom = !this.QUERY_COLUMNS.has(f.field);
       const col = isCustom ? customDataText('client', f.field) : `client.${this.toSnakeCase(f.field)}`;
@@ -1105,6 +1056,10 @@ export class RecordsService {
     return { deleted: ids.length };
   }
 
+  /** Contactos activos de una cuenta con los filtros avanzados (alias `client`), para que otros módulos sumen condiciones. */
+  filteredQuery(tenantId: string, filters?: RecordFilter[]) {
+    return this.buildFilterQuery(tenantId, filters);
+  }
   private buildFilterQuery(tenantId: string, filters?: Array<{ field: string; operator: string; value: string }>, assignedTo?: string, assignedTeamId?: string) {
     const qb = this.recordRepository.createQueryBuilder('client')
       .where('client.tenant_id = :tenantId', { tenantId })

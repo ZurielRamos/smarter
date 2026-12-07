@@ -17,4 +17,6 @@ export class UpdateTenantFeaturesDto {
   reclutamiento?: boolean;
   /** Activa/desactiva el módulo de Estudios (cuenta cliente: socios reclutadores y estudios publicados) */
   estudios?: boolean;
+  /** Sincroniza las empresas `client` de esta cuenta organización con Survey. Solo cuentas organización. */
+  surveySync?: boolean;
 }

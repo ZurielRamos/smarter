@@ -60,16 +60,18 @@ export class SurveyAccessGuard implements CanActivate {
     let tenantId: string;
     const byId = surveyId !== undefined;
     let studySurvey = false;
+    let projectSurvey = false;
 
     if (byId) {
       if (!UUID_RE.test(surveyId)) throw new BadRequestException('Id de encuesta inválido');
       const survey = await this.surveyRepo.findOne({
         where: { id: surveyId },
-        select: { id: true, tenantId: true, clientStudyId: true },
+        select: { id: true, tenantId: true, clientStudyId: true, recruitmentProjectId: true },
       });
       if (!survey) throw new NotFoundException('Encuesta no encontrada');
       tenantId = survey.tenantId;
       studySurvey = !!survey.clientStudyId;
+      projectSurvey = !!survey.recruitmentProjectId;
     } else {
       tenantId = this.resolveCollectionTenant(request);
     }
@@ -83,6 +85,16 @@ export class SurveyAccessGuard implements CanActivate {
       throw new ForbiddenException('No tienes acceso a esta cuenta');
     }
 
+    if (projectSurvey) {
+      // El cuestionario de un proyecto se gestiona desde Reclutamiento: mismo módulo y mismos roles.
+      if (!isFeatureEnabled(membership.tenant?.features, 'reclutamiento')) {
+        throw new ForbiddenException('El módulo "reclutamiento" no está activo para esta cuenta');
+      }
+      if (membership.role !== TenantRole.OWNER && membership.role !== TenantRole.ADMIN) {
+        throw new ForbiddenException('Solo propietarios y administradores gestionan el cuestionario del proyecto');
+      }
+      return true;
+    }
     if (studySurvey) {
       // La encuesta de un estudio se gestiona desde Estudios: mismo módulo y mismos roles que el estudio.
       if (!isFeatureEnabled(membership.tenant?.features, 'estudios')) {

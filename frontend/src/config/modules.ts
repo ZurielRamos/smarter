@@ -20,6 +20,12 @@ export interface ModuleDef {
   path: string;
   always?: boolean;
   defaultOn?: boolean;
+  /**
+   * Opciones propias del módulo. Si las tiene, el sidebar muestra estas opciones
+   * (en lugar de una sola entrada del módulo) mientras el módulo está activo.
+   * `path` es relativo a la ruta del módulo (vacío = la ruta del módulo). La opción queda activa en toda la ruta del módulo.
+   */
+  navItems?: { key: string; label: string; path: string }[];
 }
 
 /** Módulos que aparecen como navegación del tenant, en orden. */
@@ -69,16 +75,17 @@ export const TENANT_MODULES: ModuleDef[] = [
   {
     key: "automatizaciones",
     label: "Automatizaciones",
-    description: "Canvas de flujos automatizados con disparadores e integraciones",
+    description: "Canvas de flujos automatizados con disparadores e integraciones (siempre activo)",
     path: "automatizaciones",
-    defaultOn: false,
+    always: true,
   },
   {
     key: "reclutamiento",
     label: "Reclutamiento",
-    description: "Cuenta reclutadora: encuestadores con contrato y datos de pago verificados, y proyectos con landing y registro de prospectos",
+    description: "Cuenta de reclutamiento: un proyecto con su configuración general, preguntas frecuentes y landing",
     path: "reclutamiento",
     defaultOn: false,
+    navItems: [{ key: "proyecto", label: "Proyecto", path: "" }],
   },
 ];
 

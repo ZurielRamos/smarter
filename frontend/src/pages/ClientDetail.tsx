@@ -8,7 +8,8 @@ import type { ClientRecord, ConversationRecord, NoteRecord, ActivityRecord, Cont
 import { FlowSubmissionModal } from "@/components/flow-builder/FlowSubmissionModal";
 import { ContactOriginCard } from "@/components/ContactOriginCard";
 import { ContactCompanies } from "@/pages/empresas/ContactCompanies";
-import { ContactProjects } from "@/pages/reclutamiento/proyectos/ContactProjects";
+import { ContactNetworkCard } from "@/components/contact-network/ContactNetworkCard";
+
 import { ATTRIBUTION_FIELD_KEYS, ATTRIBUTION_GROUP, isUuid } from "@/lib/attribution-fields";
 import { useAuth } from "@/context/AuthContext";
 import { AddNoteModal } from "./AddNoteModal";
@@ -213,8 +214,6 @@ export function ClientDetail() {
   const tenantId = currentRole?.tenantId || "";
   const cursosEnabled = !!currentRole?.tenant?.features?.cursos;
   const companiesEnabled = !!currentRole?.tenant?.features?.companies;
-  const isTenantAdmin = currentRole?.role === "owner" || currentRole?.role === "admin";
-  const recruitmentEnabled = !!currentRole?.tenant?.features?.reclutamiento && isTenantAdmin;
   const [client, setClient] = useState<ClientRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
@@ -446,9 +445,8 @@ export function ClientDetail() {
               <ContactOriginCard client={client} tenantId={tenantId} />
               {/* Empresas vinculadas */}
               {companiesEnabled && slug && id && <ContactCompanies slug={slug} tenantId={tenantId} recordId={id} />}
-              {/* Proyectos de reclutamiento donde tiene registros vinculados */}
-              {recruitmentEnabled && slug && id && <ContactProjects slug={slug} tenantId={tenantId} recordId={id} />}
-
+              {/* Base central y proyectos (red de contactos) */}
+              {tenantId && id && <ContactNetworkCard tenantId={tenantId} recordId={id} refreshKey={client?.updatedAt} />}
               {/* Activity / Conversations */}
               <div className="bg-card rounded-xl border border-border p-5">
                 <h3 className="text-sm font-semibold text-foreground mb-4">Conversaciones</h3>

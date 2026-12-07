@@ -205,6 +205,8 @@ export interface FlowAgentConfig {
   /** Permitir que la IA transfiera a un agente (salida `handoff`); predeterminado sí */
   allowHandoff?: boolean;
   mode?: FlowAiMode;
+  /** Cuentas reclutadoras: suma las preguntas frecuentes del proyecto como base de conocimiento. */
+  useProjectFaq?: boolean;
 }
 
 /** Tipo de un dato que genera el nodo «Generación IA» (se valida y normaliza al guardar). */
@@ -244,8 +246,7 @@ export interface FlowAiGenerateContext {
   allContact?: boolean;
   /** Todas las variables del flujo que tengan valor */
   allVariables?: boolean;
-  /** Proyectos de reclutamiento del contacto (nombre, estado y perfil) */
-  projects?: boolean;
+
 }
 
 /**
@@ -305,10 +306,6 @@ export type FlowActionType =
   | 'update_contact'
   | 'handoff'
   | 'resolve'
-  // Reclutamiento (solo con el módulo activo):
-  | 'add_to_project'
-  | 'set_project_status'
-  | 'set_project_answers'
   | 'send_template';
 
 /** A quién se envía la plantilla de la acción «Enviar plantilla». */
@@ -331,20 +328,7 @@ export interface FlowAction {
   field?: string;
   /** update_contact: con true no reemplaza el dato si el campo ya tiene valor (por defecto lo reemplaza) */
   keepExisting?: boolean;
-  /** set_project_answers: no reemplazar lo que ya tenga */
-  onlyIfEmpty?: boolean;
-  /** add_to_project / set_project_status: proyecto de reclutamiento de la cuenta */
-  projectId?: string;
-  /** add_to_project: perfil con que entra (por defecto, el de entrada del proyecto) */
-  role?: string;
-  /** add_to_project: estado de entrada (por defecto «Nuevo»); set_project_status: estado nuevo */
-  status?: string;
-  /**
-   * set_project_answers: valores para el formulario del proyecto (admiten
-   * {{variables}}). `item` = `question:<id>` (pregunta) o `field:<clave>` (dato personal).
-   * Con `onlyIfEmpty` no reemplaza lo que ya tenía.
-   */
-  answers?: FlowProjectAnswer[];
+
   /** send_template: canal de WhatsApp desde el que se envía */
   inboxId?: string;
   /** send_template: plantilla aprobada (con su definición de Meta, para armar los parámetros) */
@@ -358,10 +342,7 @@ export interface FlowAction {
   recipients?: FlowTemplateRecipients;
 }
 
-export interface FlowProjectAnswer {
-  item: string;
-  value: string;
-}
+
 
 /**
  * Operadores de condición. Se agrupan por el tipo de dato que comparan; el
@@ -415,9 +396,6 @@ export type FlowConditionOperator =
  *  - inbound_count: cuántos mensajes ha enviado el contacto
  *  - time_of_day / weekday / date: ahora mismo (hora de Bogotá)
  *  - random: reparto al azar (A/B)
- *  - project: el contacto está en el proyecto `field` (id) · Reclutamiento
- *  - project_status / project_role: estado o perfil del contacto en el
- *    proyecto `field`; `value` = lista de claves separadas por coma
  */
 export type FlowConditionSource =
   | 'variable'
@@ -432,10 +410,7 @@ export type FlowConditionSource =
   | 'time_of_day'
   | 'weekday'
   | 'date'
-  | 'random'
-  | 'project'
-  | 'project_status'
-  | 'project_role';
+  | 'random';
 
 export interface FlowConditionRule {
   id: string;

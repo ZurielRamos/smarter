@@ -11,6 +11,13 @@ import {
 import { Conversation } from './conversation.entity';
 import { User } from '../users/user.entity';
 
+export interface MessageReaction {
+  emoji: string;
+  /** inbound = el contacto reaccionó; outbound = reaccionó el equipo */
+  direction: 'inbound' | 'outbound';
+  at: string;
+}
+
 @Entity('messages')
 @Index(['conversationId', 'createdAt'])
 // Sincronización incremental de la app móvil (mensajes nuevos y cambios de estado).
@@ -107,6 +114,11 @@ export class Message {
     header?: string;
     footer?: string;
   } | null;
+
+  // Reacciones de emoji al mensaje (WhatsApp). Una por lado: la del contacto
+  // (inbound) y la del equipo (outbound).
+  @Column({ type: 'jsonb', nullable: true })
+  reactions: MessageReaction[] | null;
 
   // Credits consumed by this message (unified across all message types)
   @Column({ name: 'credits_cost', type: 'decimal', precision: 10, scale: 4, default: 0 })

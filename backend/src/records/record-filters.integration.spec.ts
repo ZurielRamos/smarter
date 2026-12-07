@@ -1,7 +1,7 @@
 /**
  * Filtros avanzados y tablero de contactos sobre un PostgreSQL real: cada tipo
- * de columna con cada operador, los filtros de proyecto y que tabla y tablero
- * devuelvan lo mismo. Se omite sin base de pruebas (ver reclutamiento/projects.integration.spec.ts).
+ * de columna con cada operador y que tabla y tablero
+ * devuelvan lo mismo. Se omite sin base de pruebas (ver reclutamiento/testing/test-db.ts).
  */
 import 'reflect-metadata';
 // El almacenamiento de medios importa `uuid` (solo ESM), que Jest no carga; aquí no se usa.
@@ -10,8 +10,6 @@ import { DataSource } from 'typeorm';
 import { openTestDb, testDbEnabled, TestDb } from '../reclutamiento/testing/test-db';
 import { Tenant } from '../tenants/tenant.entity';
 import { ClientRecord } from './record.entity';
-import { RecruitmentProject } from '../reclutamiento/entities/recruitment-project.entity';
-import { ProjectProspect } from '../reclutamiento/entities/project-prospect.entity';
 import { RecordsService } from './records.service';
 
 type F = { field: string; operator: string; value: string };
@@ -34,22 +32,17 @@ type F = { field: string; operator: string; value: string };
     for (const [t, recruit] of [['a', true], ['b', true], ['c', false]] as const) {
       ids[`tenant_${t}`] = (await mk<Tenant>(Tenant, { name: `Cuenta ${t}`, slug: `cuenta-${t}`, isActive: true, features: { reclutamiento: recruit } })).id;
     }
-    ids.p1 = (await mk<RecruitmentProject>(RecruitmentProject, { tenantId: ids.tenant_a, name: 'Uno', slug: 'uno' })).id;
-    ids.p2 = (await mk<RecruitmentProject>(RecruitmentProject, { tenantId: ids.tenant_a, name: 'Dos', slug: 'dos' })).id;
-    ids.pc = (await mk<RecruitmentProject>(RecruitmentProject, { tenantId: ids.tenant_c, name: 'Sin módulo', slug: 'sin-modulo' })).id;
-    const person = async (t: string, data: Record<string, unknown>, prospects: Array<[string, string]> = []) => {
+    const person = async (t: string, data: Record<string, unknown>) => {
       const r = await mk<ClientRecord>(ClientRecord, { tenantId: ids[`tenant_${t}`], ...data });
       ids[String(data.firstName)] = r.id;
-      for (const [p, status] of prospects)
-        await mk(ProjectProspect, { tenantId: ids[`tenant_${t}`], projectId: ids[p], recordId: r.id, fullName: data.firstName, status, answers: [] });
       return r;
     };
-    await person('a', { firstName: 'Ana', status: 'lead', company: 'Acme', score: 80, optInEmail: true, tags: ['vip', 'bogota'], customData: { estrato: '3', edad: '30', proyecto: 'Café' }, birthDate: '1990-05-10' }, [['p1', 'nuevo']]);
-    await person('a', { firstName: 'Beto', status: 'cliente', company: 'Beta SAS', score: 20, optInEmail: false, tags: [], customData: { estrato: '5', edad: 'no sé' } }, [['p1', 'seleccionado'], ['p2', 'nuevo']]);
-    await person('a', { firstName: 'Carla', status: 'lead', score: 50, language: 'en', customData: null }, [['p2', 'participo']]);
-    const deleted = await person('a', { firstName: 'Borrado', status: 'lead' }, [['p1', 'nuevo']]);
+    await person('a', { firstName: 'Ana', status: 'lead', company: 'Acme', score: 80, optInEmail: true, tags: ['vip', 'bogota'], customData: { estrato: '3', edad: '30', proyecto: 'Café' }, birthDate: '1990-05-10' });
+    await person('a', { firstName: 'Beto', status: 'cliente', company: 'Beta SAS', score: 20, optInEmail: false, tags: [], customData: { estrato: '5', edad: 'no sé' } });
+    await person('a', { firstName: 'Carla', status: 'lead', score: 50, language: 'en', customData: null });
+    const deleted = await person('a', { firstName: 'Borrado', status: 'lead' });
     await ds.getRepository(ClientRecord).update(deleted.id, { deletedAt: new Date() });
-    await person('c', { firstName: 'Ceci', status: 'lead' }, [['pc', 'nuevo']]);
+    await person('c', { firstName: 'Ceci', status: 'lead' });
   });
 
   afterAll(async () => {
@@ -84,21 +77,10 @@ type F = { field: string; operator: string; value: string };
     expect(await names([{ field: 'proyecto', operator: 'is_empty', value: '' }])).toEqual(['Beto', 'Carla']);
   });
 
-  it('proyecto y estado en proyecto', async () => {
-    expect(await names([{ field: '__project', operator: 'in_project', value: ids.p1 }])).toEqual(['Ana', 'Beto']);
-    expect(await names([{ field: '__project', operator: 'not_in_project', value: ids.p1 }])).toEqual(['Carla']);
-    expect(await names([{ field: '__project_status', operator: 'equals', value: `${ids.p1}:nuevo,en_contacto` }])).toEqual(['Ana']);
-    expect(await names([{ field: '__project_status', operator: 'not_equals', value: `${ids.p1}:nuevo` }])).toEqual(['Beto']);
-    // Proyecto de otra cuenta o cuenta sin el módulo: no encuentra nada.
-    expect(await names([{ field: '__project', operator: 'in_project', value: ids.p2 }], 'b')).toEqual([]);
-    expect(await names([{ field: '__project', operator: 'in_project', value: ids.pc }], 'c')).toEqual([]);
-  });
-
   it('rechaza con 400 lo que no se puede evaluar', async () => {
     await expect(names([{ field: 'score', operator: 'greater_than', value: 'mucho' }])).rejects.toMatchObject({ status: 400 });
     await expect(names([{ field: 'status', operator: 'drop', value: '' }])).rejects.toMatchObject({ status: 400 });
     await expect(names([{ field: "x'; --", operator: 'equals', value: '1' }])).rejects.toMatchObject({ status: 400 });
-    await expect(names([{ field: '__project_status', operator: 'equals', value: `${ids.p1}:inventado` }])).rejects.toMatchObject({ status: 400 });
   });
 
   it('el tablero respeta los filtros y no cuenta contactos eliminados', async () => {
@@ -110,20 +92,5 @@ type F = { field: string; operator: string; value: string };
     expect(col.data.map((r) => r.firstName)).toEqual(['Ana']);
     // Agrupar por idioma usa la columna real.
     expect(await service.getKanbanCounts(t, 'language')).toMatchObject({ en: 1 });
-  });
-
-  it('tablero por estado en un proyecto, con el prospecto de cada tarjeta', async () => {
-    const t = ids.tenant_a;
-    const group = `project:${ids.p1}`;
-    expect(await service.getKanbanCounts(t, group)).toEqual({ nuevo: 1, seleccionado: 1 });
-    const initial = await service.getKanbanInitial(t, group, 20, undefined, undefined, [{ field: 'status', operator: 'equals', value: 'cliente' }]);
-    expect(initial.counts).toEqual({ seleccionado: 1 });
-    const card = initial.columns.seleccionado.data[0] as any;
-    expect(card.firstName).toBe('Beto');
-    const prospect = await ds.getRepository(ProjectProspect).findOneByOrFail({ projectId: ids.p1, recordId: ids.Beto });
-    expect(card.projectProspectId).toBe(prospect.id);
-    expect((await service.getKanbanColumn(t, group, '__unassigned__')).total).toBe(0);
-    // Sin el módulo, el tablero del proyecto queda vacío.
-    expect(await service.getKanbanCounts(ids.tenant_c, `project:${ids.pc}`)).toEqual({});
   });
 });

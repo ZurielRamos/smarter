@@ -18,7 +18,7 @@ import { CompaniesMap } from "./CompaniesMap";
 import { CompanyFormModal } from "./CompanyFormModal";
 import { EmpresasHeader } from "./EmpresasHeader";
 import { glassButton } from "./glass";
-import { Field, ModalShell, inputClass, primaryButton, secondaryButton } from "../reclutamiento/shared";
+import { Field, ModalShell, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 import { StatusBadge, TypeBadge } from "./shared";
 import { formatPlace, useCompaniesAccess } from "./useCompaniesAccess";
 

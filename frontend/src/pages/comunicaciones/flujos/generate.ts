@@ -79,6 +79,5 @@ export function describeGenerateContext(g: FlowAiGenerateConfig | undefined): st
   if (c.allContact) parts.push("contacto");
   if (c.allVariables) parts.push("variables");
   if (c.keys?.length) parts.push(c.keys.length === 1 ? "1 dato" : `${c.keys.length} datos`);
-  if (c.projects) parts.push("proyectos");
   return parts.length ? `Usa: ${parts.join(", ")}` : "Solo las instrucciones";
 }

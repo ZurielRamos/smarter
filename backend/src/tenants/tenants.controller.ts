@@ -24,7 +24,6 @@ import { TenantsService } from './tenants.service';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { UpdateTenantFeaturesDto } from './dto/update-tenant-features.dto';
-import { ensureRecruitmentFields } from '../reclutamiento/recruitment-fields';
 import { MediaStorageService } from '../media/media-storage.service';
 import { BillingService } from '../billing/billing.service';
 import { CreatePlanDto, RechargeDto } from '../billing/dto';
@@ -57,6 +56,17 @@ export class TenantsController {
   @UseGuards(SuperAdminGuard)
   findAll() {
     return this.tenantsService.findAll();
+  }
+
+  @Get('search')
+  @UseGuards(SuperAdminGuard)
+  search(
+    @Query('q') q?: string,
+    @Query('limit') limit?: string,
+    @Query('excludeId') excludeId?: string,
+    @Query('organizationsOnly') organizationsOnly?: string,
+  ) {
+    return this.tenantsService.search(q || '', Number(limit) || 20, excludeId, organizationsOnly === 'true');
   }
 
   @Get('stats')
@@ -115,6 +125,8 @@ export class TenantsController {
     if (dto.maxAgents != null) dto.maxAgents = Number(dto.maxAgents);
     if ((dto as any).isDev === 'true') dto.isDev = true;
     else if ((dto as any).isDev === 'false') dto.isDev = false;
+    if ((dto as any).isOrganization === 'true') dto.isOrganization = true;
+    else if ((dto as any).isOrganization === 'false') dto.isOrganization = false;
     if (dto.monthlyCredits != null) dto.monthlyCredits = Number(dto.monthlyCredits);
     if ((dto as any).rollover === 'true') dto.rollover = true;
     else if ((dto as any).rollover === 'false') dto.rollover = false;
@@ -311,8 +323,6 @@ export class TenantsController {
     const tenant = await this.tenantsService.findOne(id);
     const mergedFeatures = { ...(tenant.features || {}), ...dto };
     const updated = await this.tenantsService.update(id, { features: mergedFeatures });
-    // Al activar Reclutamiento se crean los campos del contacto que usa (estrato, ocupación, nivel educativo).
-    if (dto.reclutamiento === true) await ensureRecruitmentFields(this.userRepo.manager, id);
 
     await this.auditService.log({
       adminUserId: req.user.id,

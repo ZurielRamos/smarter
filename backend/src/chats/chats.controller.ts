@@ -7,7 +7,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantAccessGuard } from '../auth/tenant-access.guard';
 import { Public } from '../auth/public.decorator';
 import { ChatsService, AssignmentFilter } from './chats.service';
-import { parseProjectFilter } from './conversation-project-filter';
+
 import { WebhookForwarderService } from './webhook-forwarder.service';
 import { ConversationAccessGuard, ConversationAccessService } from './conversation-access';
 import { TenantResourceService } from '../auth/tenant-resource.guard';
@@ -353,8 +353,7 @@ export class ChatsController {
     @Query('assignment') assignment?: string,
     @Query('search') search?: string,
     @Query('recordFilters') recordFilters?: string,
-    @Query('projectIds') projectIds?: string,
-    @Query('projectStatuses') projectStatuses?: string,
+
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
   ) {
@@ -366,7 +365,7 @@ export class ChatsController {
       userId: req.user?.id,
       search: search?.trim() || undefined,
       recordFilters: parseRecordFilters(recordFilters),
-      projectFilter: parseProjectFilter(projectIds, projectStatuses),
+
       limit: limit ? parseInt(limit, 10) : 15,
       offset: offset ? parseInt(offset, 10) : 0,
     });
@@ -392,8 +391,7 @@ export class ChatsController {
     @Query('assignment') assignment?: string,
     @Query('search') search?: string,
     @Query('recordFilters') recordFilters?: string,
-    @Query('projectIds') projectIds?: string,
-    @Query('projectStatuses') projectStatuses?: string,
+
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
   ) {
@@ -406,7 +404,7 @@ export class ChatsController {
       userId: req.user?.id,
       search: search?.trim() || undefined,
       recordFilters: parseRecordFilters(recordFilters),
-      projectFilter: parseProjectFilter(projectIds, projectStatuses),
+
     };
 
     if (recordId) return this.chatsService.getConversationsByRecordId(recordId, opts);
@@ -533,6 +531,16 @@ export class ChatsController {
     return this.chatsService.sendMessage(id, body.content, body.messageType || 'text', body.senderId, body.replyToExternalId, {
       clientMessageId,
     });
+  }
+
+  @Post('conversations/:id/messages/:messageId/reaction')
+  @TenantResource('conversation')
+  reactToMessage(
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Body() body: { emoji?: string },
+  ) {
+    return this.chatsService.reactToMessage(id, messageId, body?.emoji ?? '');
   }
 
   @Post('conversations/:id/note')

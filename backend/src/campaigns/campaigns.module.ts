@@ -43,6 +43,6 @@ import { ProvidersModule } from '../providers/providers.module';
   ],
   providers: [CampaignsService, WhatsAppService, CallService, SmsService, EmailService, CampaignsGateway, CampaignSendWorker, CampaignSchedulerService],
   controllers: [CampaignsController, ApiCampaignsController],
-  exports: [CampaignsGateway],
+  exports: [CampaignsGateway, CampaignsService],
 })
 export class CampaignsModule {}

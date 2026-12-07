@@ -100,6 +100,7 @@ export class AuthService {
             slug: tr.tenant.slug,
             iconPath: tr.tenant.iconPath,
             features: tr.tenant.features ?? null,
+            isOrganization: !!tr.tenant.isOrganization,
           },
         })),
         pendingInvites: pendingInvites.map((tr) => ({
@@ -209,6 +210,7 @@ export class AuthService {
             slug: tr.tenant.slug,
             iconPath: tr.tenant.iconPath,
             features: tr.tenant.features ?? null,
+            isOrganization: !!tr.tenant.isOrganization,
           },
         })),
         pendingInvites: pendingInvites.map((tr) => ({
@@ -276,6 +278,7 @@ export class AuthService {
           slug: tr.tenant.slug,
           iconPath: tr.tenant.iconPath,
           features: tr.tenant.features ?? null,
+          isOrganization: !!tr.tenant.isOrganization,
         },
       })),
       pendingInvites: pendingInvites.map((tr) => ({

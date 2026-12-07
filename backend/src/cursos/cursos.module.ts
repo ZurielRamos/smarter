@@ -71,6 +71,6 @@ import { CursosPortalService } from './cursos-portal.service';
     CursosPortalService,
     WhatsAppService,
   ],
-  exports: [CursosService],
+  exports: [CursosService, CursosOtpService],
 })
 export class CursosModule {}

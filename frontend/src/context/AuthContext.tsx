@@ -11,6 +11,8 @@ export interface TenantFeatures {
   cursos?: boolean;
   automatizaciones?: boolean;
   reclutamiento?: boolean;
+  /** Sincroniza los clientes de una cuenta organización con Survey. */
+  surveySync?: boolean;
   [key: string]: unknown;
 }
 
@@ -23,6 +25,8 @@ interface TenantRole {
     slug: string;
     iconPath: string | null;
     features?: TenantFeatures | null;
+    /** Cuenta organización (base central de personas y reportes de sus proyectos). */
+    isOrganization?: boolean;
   };
 }
 

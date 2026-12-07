@@ -5,8 +5,11 @@ export class CreateTenantDto {
   /** Máximo de agentes permitidos (default: 5) */
   maxAgents?: number;
 
+  /** ID de la cuenta padre (opcional) */
+  parentTenantId?: string | null;
   /** Marca como cuenta de desarrollo */
   isDev?: boolean;
+  isOrganization?: boolean;
 
   /** Email del propietario (owner) de la cuenta. Se le enviará invitación. */
   ownerEmail?: string;

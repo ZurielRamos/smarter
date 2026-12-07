@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
 import { Tenant } from '../tenants/tenant.entity';
+import { isFeatureEnabled } from '../auth/requires-feature.decorator';
 import { Automation } from './automation.entity';
 
 export const AUTOMATION_QUEUE = 'automation-run';
@@ -46,7 +47,8 @@ export class AutomationDispatcher {
     const hit = this.tenantEnabled.get(tenantId);
     if (hit && Date.now() - hit.at < 30_000) return hit.ok;
     const t = await this.tenantRepo.findOne({ where: { id: tenantId } });
-    const ok = !!t?.features?.automatizaciones;
+    // El módulo está siempre activo, pero el tenant debe existir.
+    const ok = !!t && isFeatureEnabled(t.features, 'automatizaciones');
     this.tenantEnabled.set(tenantId, { at: Date.now(), ok });
     return ok;
   }
