@@ -5,6 +5,7 @@ import { isAdminRole } from '../users/enums/tenant-role.enum';
 import { ContactNetworkService } from './contact-network.service';
 import { NetworkInviteService } from './network-invite.service';
 import { NetworkStatusService } from './network-status.service';
+import { NetworkDashboardService } from './network-dashboard.service';
 
 /**
  * Red de contactos. `:tenantId` es la cuenta desde la que se consulta: la organización ve todos los
@@ -17,7 +18,21 @@ export class ContactNetworkController {
     private readonly network: ContactNetworkService,
     private readonly invites: NetworkInviteService,
     private readonly statuses: NetworkStatusService,
+    private readonly dashboard: NetworkDashboardService,
   ) {}
+  /** Panel de la cuenta central: la red de personas y sus proyectos. */
+  @Get('dashboard')
+  async getDashboard(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
+    if (!(await this.network.isOrganizationAccount(tenantId))) throw new BadRequestException('Esta cuenta no es una organización');
+    return this.dashboard.get(tenantId);
+  }
+  /** Reporte de agentes: reclutados, tiempo de respuesta y mensajes sin responder. */
+  @Get('dashboard/agents')
+  async getAgentsReport(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Query('days') days?: string) {
+    if (!(await this.network.isOrganizationAccount(tenantId))) throw new BadRequestException('Esta cuenta no es una organización');
+    const d = [7, 30, 90].includes(Number(days)) ? Number(days) : 30;
+    return this.dashboard.agents(tenantId, d);
+  }
 
   // ── Estados de la red (organizaciones Research) ──
   @Get('statuses')

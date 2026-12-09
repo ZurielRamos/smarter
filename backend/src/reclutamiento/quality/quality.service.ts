@@ -134,6 +134,11 @@ function daneValue(geo: ManzanaLookup | null, key: string): string | number | nu
       return null;
   }
 }
+/** Ubicación reasignada a mano (columnas `loc_*` de la consulta), o null. */
+const relocated = (r: any) =>
+  r.loc_lat == null
+    ? null
+    : { originalLat: (r.original_lat ?? null) as string | null, originalLng: (r.original_lng ?? null) as string | null, reference: (r.loc_reference ?? null) as string | null, by: (r.loc_by ?? null) as string | null, at: r.loc_at as Date };
 const haversineM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
   const R = 6371000;
   const dLat = ((b.lat - a.lat) * Math.PI) / 180;
@@ -381,9 +386,19 @@ export class QualityService {
         `SELECT id, source, row_number, "values" FROM recruitment_responses WHERE project_id = $1 AND removed_at IS NULL ORDER BY source, row_number NULLS LAST, "values" ->> 'sys:fecha', id`,
         [project.id],
       );
+      // Ubicaciones reasignadas a mano: reemplazan las de la fuente (y su precisión de GPS ya no aplica).
+      const moved = new Map<string, { lat: number; lng: number }>(
+        (await this.ds.query(`SELECT row_id, lat, lng FROM recruitment_response_locations WHERE project_id = $1`, [project.id])).map((l: any) => [l.row_id, { lat: Number(l.lat), lng: Number(l.lng) }]),
+      );
       const rows: EvalRow[] = raw.map((r, i) => {
         const m = mappings[r.source] ?? {};
         const f = Object.fromEntries(MAPPING_FIELDS.filter((k) => m[k]).map((k) => [k, r.values[m[k] as string] ?? ''])) as EvalRow['f'];
+        const mv = moved.get(r.id);
+        if (mv) {
+          f.lat = String(mv.lat);
+          f.lng = String(mv.lng);
+          f.accuracy = '';
+        }
         const lat = num(f.lat);
         const lng = num(f.lng);
         const validCoords =
@@ -453,11 +468,13 @@ export class QualityService {
     );
     const rows: any[] = await this.ds.query(
       `SELECT s.id, s.source, s.source_key, s.row_number, s."values", r.quotas, r.outcomes, r.suggestion, r.fallas, r.alertas, g.lookup,
-              v.estado AS review_estado, v.note AS review_note, v.reviewed_by_name, v.reviewed_at
+              v.estado AS review_estado, v.note AS review_note, v.reviewed_by_name, v.reviewed_at,
+              l.lat AS loc_lat, l.lng AS loc_lng, l.original_lat, l.original_lng, l.reference AS loc_reference, l.set_by_name AS loc_by, l.set_at AS loc_at
          FROM recruitment_responses s
          LEFT JOIN recruitment_quality_results r ON r.row_id = s.id
          LEFT JOIN recruitment_response_reviews v ON v.row_id = s.id
          LEFT JOIN recruitment_response_geo g ON g.row_id = s.id
+         LEFT JOIN recruitment_response_locations l ON l.row_id = s.id
         WHERE ${where}
         ORDER BY s.source, s.row_number NULLS LAST, s."values" ->> 'sys:fecha', s.id
         LIMIT ${size} OFFSET ${(page - 1) * size}`,
@@ -514,8 +531,9 @@ export class QualityService {
         surveyor: surveyors.get(cedulaKey(pick(r.source, r.values, 'encuestador'))) ?? null,
         municipio: pick(r.source, r.values, 'municipio'),
         estrato: pick(r.source, r.values, 'estrato'),
-        lat: pick(r.source, r.values, 'lat'),
-        lng: pick(r.source, r.values, 'lng'),
+        lat: r.loc_lat != null ? String(r.loc_lat) : pick(r.source, r.values, 'lat'),
+        lng: r.loc_lng != null ? String(r.loc_lng) : pick(r.source, r.values, 'lng'),
+        relocated: relocated(r),
         geo: r.lookup
           ? {
               match: r.lookup.matchTipo,
@@ -609,10 +627,12 @@ export class QualityService {
     const [rows, criteria, quotas]: [any[], RecruitmentQualityCriterion[], { id: string; name: string }[]] = await Promise.all([
       this.ds.query(
         `SELECT s.id, s.source, s.source_key, s.row_number, s."values", r.quotas, r.outcomes, r.suggestion, r.fallas, r.alertas,
-                v.estado AS review_estado, v.note AS review_note, v.reviewed_by_name, v.reviewed_at, count(*) OVER () AS total
+                v.estado AS review_estado, v.note AS review_note, v.reviewed_by_name, v.reviewed_at, count(*) OVER () AS total,
+                l.lat AS loc_lat, l.lng AS loc_lng, l.original_lat, l.original_lng, l.reference AS loc_reference, l.set_by_name AS loc_by, l.set_at AS loc_at
            FROM recruitment_responses s
            LEFT JOIN recruitment_quality_results r ON r.row_id = s.id
            LEFT JOIN recruitment_response_reviews v ON v.row_id = s.id
+           LEFT JOIN recruitment_response_locations l ON l.row_id = s.id
           WHERE s.project_id = $1 AND s.removed_at IS NULL AND s.surveyor_doc = $2
           ORDER BY s.submitted_at NULLS LAST, s.row_number
           LIMIT 500`,
@@ -642,8 +662,9 @@ export class QualityService {
         surveyor: null,
         municipio: pick(r.source, r.values, 'municipio'),
         estrato: pick(r.source, r.values, 'estrato'),
-        lat: pick(r.source, r.values, 'lat'),
-        lng: pick(r.source, r.values, 'lng'),
+        lat: r.loc_lat != null ? String(r.loc_lat) : pick(r.source, r.values, 'lat'),
+        lng: r.loc_lng != null ? String(r.loc_lng) : pick(r.source, r.values, 'lng'),
+        relocated: relocated(r),
         geo: null,
         outcomes: (r.outcomes ?? {}) as Record<string, { outcome: QualityOutcome; detail: string }>,
         suggestion: (r.suggestion ?? null) as QualitySuggestion | null,
@@ -709,6 +730,89 @@ export class QualityService {
       });
     }
     return out;
+  }
+
+  // ── Ubicación reasignada a mano ──
+
+  /** Encuesta del proyecto con sus coordenadas de la fuente (y la reasignada, si tiene). */
+  private async locationRow(projectId: string, rowId: string) {
+    const [r] = await this.ds.query(
+      `SELECT s.id, s.source, s."values", l.lat AS loc_lat, l.lng AS loc_lng FROM recruitment_responses s
+         LEFT JOIN recruitment_response_locations l ON l.row_id = s.id
+        WHERE s.project_id = $1 AND s.id = $2 AND s.removed_at IS NULL`,
+      [projectId, rowId],
+    );
+    if (!r) throw new NotFoundException('Encuesta no encontrada');
+    return r as { id: string; source: ResponseSource; values: Record<string, string>; loc_lat: number | null; loc_lng: number | null };
+  }
+
+  /** Reasigna la ubicación de una encuesta (proceso manual: el revisor ubica el punto en el mapa) y reevalúa. */
+  async setLocation(tenantId: string, rowId: string, body: { lat?: unknown; lng?: unknown; reference?: unknown }, user: { id?: string; name?: string } = {}) {
+    const project = await this.project(tenantId);
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < COLOMBIA.minLat || lat > COLOMBIA.maxLat || lng < COLOMBIA.minLng || lng > COLOMBIA.maxLng) {
+      throw new BadRequestException('La ubicación debe estar dentro de Colombia');
+    }
+    const row = await this.locationRow(project.id, rowId);
+    const cfg = await this.configs.findOne({ where: { projectId: project.id } });
+    const m = this.mappings(cfg?.mapping)[row.source] ?? {};
+    const reference = typeof body.reference === 'string' && body.reference.trim() ? body.reference.trim().slice(0, 500) : null;
+    const round = (v: number) => Math.round(v * 1e7) / 1e7;
+    await this.ds.query(
+      `INSERT INTO recruitment_response_locations (row_id, project_id, lat, lng, original_lat, original_lng, reference, set_by, set_by_name, set_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+       ON CONFLICT (row_id) DO UPDATE SET lat = EXCLUDED.lat, lng = EXCLUDED.lng, reference = EXCLUDED.reference,
+         set_by = EXCLUDED.set_by, set_by_name = EXCLUDED.set_by_name, set_at = now()`,
+      [
+        row.id,
+        project.id,
+        round(lat),
+        round(lng),
+        m.lat ? (row.values[m.lat] ?? null) : null,
+        m.lng ? (row.values[m.lng] ?? null) : null,
+        reference,
+        user.id && /^[0-9a-f-]{36}$/i.test(user.id) ? user.id : null,
+        user.name?.slice(0, 200) ?? null,
+      ],
+    );
+    this.evaluateInBackground(tenantId);
+    return { ok: true, lat: round(lat), lng: round(lng) };
+  }
+
+  /** Vuelve a la ubicación de la fuente. */
+  async clearLocation(tenantId: string, rowId: string) {
+    const project = await this.project(tenantId);
+    await this.ds.query(`DELETE FROM recruitment_response_locations WHERE project_id = $1 AND row_id = $2`, [project.id, rowId]);
+    this.evaluateInBackground(tenantId);
+    return { ok: true };
+  }
+
+  /**
+   * Para ubicar a mano: otras encuestas del proyecto con el mismo valor en el campo de referencia (p. ej. el mismo
+   * barrio) y en el mismo municipio declarado, con sus coordenadas. Sirven de guía en el mapa.
+   */
+  async locationContext(tenantId: string, rowId: string, field: string) {
+    const project = await this.project(tenantId);
+    const row = await this.locationRow(project.id, rowId);
+    const cfg = await this.configs.findOne({ where: { projectId: project.id } });
+    const m = this.mappings(cfg?.mapping)[row.source] ?? {};
+    const value = (row.values[field] ?? '').trim();
+    if (!field || !value) return { value: '', municipio: m.municipio ? (row.values[m.municipio] ?? null) : null, others: [] };
+    const muni = m.municipio ? (row.values[m.municipio] ?? '').trim() : '';
+    const others: any[] = await this.ds.query(
+      `SELECT s.id, s.row_number, coalesce(l.lat::text, s."values" ->> $5) AS lat, coalesce(l.lng::text, s."values" ->> $6) AS lng, l.row_id IS NOT NULL AS relocated
+         FROM recruitment_responses s LEFT JOIN recruitment_response_locations l ON l.row_id = s.id
+        WHERE s.project_id = $1 AND s.source = $2 AND s.removed_at IS NULL AND s.id <> $3
+          AND lower(trim(s."values" ->> $4)) = lower($7)
+          AND ($8 = '' OR lower(trim(s."values" ->> $9)) = lower($8))
+        LIMIT 300`,
+      [project.id, row.source, row.id, field, m.lat ?? '', m.lng ?? '', value, muni, m.municipio ?? ''],
+    );
+    const pts = others
+      .map((o) => ({ id: o.id as string, rowNumber: o.row_number as number | null, lat: num(o.lat), lng: num(o.lng), relocated: !!o.relocated }))
+      .filter((o) => o.lat !== null && o.lng !== null && o.lat >= COLOMBIA.minLat && o.lat <= COLOMBIA.maxLat && o.lng >= COLOMBIA.minLng && o.lng <= COLOMBIA.maxLng);
+    return { value, municipio: muni || null, others: pts };
   }
 
   private async project(tenantId: string) {

@@ -10,6 +10,8 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
 import headerBg from "@/assets/header-background.jpg";
+import { RecruitmentDashboard } from "./reclutamiento/RecruitmentDashboard";
+import { CentralDashboard } from "./red/CentralDashboard";
 import axios from "axios";
 
 const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || "/api" });
@@ -116,12 +118,15 @@ export function Dashboard() {
 
   const currentTenant = user?.tenantRoles.find((tr) => tr.tenant.slug === slug);
   const tenantId = currentTenant?.tenantId;
-
+  // Cuentas reclutadoras: su panel es el del proyecto (segmentos y reclutamiento).
+  const recruitment = !!currentTenant?.tenant?.features?.reclutamiento;
+  // Cuenta central (organización Research): panel de la red de personas y sus proyectos.
+  const central = !recruitment && currentTenant?.tenant?.features?.research === true;
   useEffect(() => {
-    if (!tenantId) return;
+    if (!tenantId || recruitment || central) return;
     api.get<Stats>("/records/stats", { params: { tenantId } }).then(({ data }) => setStats(data)).catch(() => {});
     api.get<DashboardMetrics>("/records/dashboard-metrics", { params: { tenantId } }).then(({ data }) => setMetrics(data)).catch(() => {});
-  }, [tenantId]);
+  }, [tenantId, recruitment, central]);
 
   const statCards = [
     { label: "Total Clientes", value: stats.totalClients.toLocaleString(), icon: Users, color: "text-brand-300", bg: "bg-brand-700" },
@@ -136,6 +141,8 @@ export function Dashboard() {
     return `${d.getDate()}/${d.getMonth() + 1}`;
   };
 
+  if (recruitment && tenantId) return <RecruitmentDashboard tenantId={tenantId} tenantName={currentTenant?.tenant.name ?? ""} />;
+  if (central && tenantId) return <CentralDashboard tenantId={tenantId} tenantName={currentTenant?.tenant.name ?? ""} />;
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Dark section - title + stats */}

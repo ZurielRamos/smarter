@@ -277,7 +277,7 @@ export class NetworkStatusService {
        WHERE p.tenant_id = $1 AND p.deleted_at IS NULL AND ($2::uuid IS NULL OR p.id = $2::uuid)`;
   }
 
-  private async statuses(orgId: string): Promise<{ id: string; key: string; label: string; color: string; kind: 'auto' | 'manual'; blocks: boolean; description: string | null; sortOrder: number }[]> {
+  async statuses(orgId: string): Promise<{ id: string; key: string; label: string; color: string; kind: 'auto' | 'manual'; blocks: boolean; description: string | null; sortOrder: number }[]> {
     return this.ds.query(
       `SELECT id, key, label, color, kind, blocks, description, sort_order AS "sortOrder" FROM network_statuses WHERE organization_tenant_id = $1 ORDER BY sort_order, created_at`,
       [orgId],

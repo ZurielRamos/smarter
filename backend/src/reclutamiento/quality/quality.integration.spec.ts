@@ -60,7 +60,7 @@ suite('Calidad de las encuestas de la hoja (PostgreSQL)', () => {
     await db?.close();
   });
   beforeEach(async () => {
-    for (const table of ['recruitment_response_reviews', 'recruitment_quality_results', 'recruitment_response_geo', 'recruitment_quality_criteria', 'recruitment_quality_config', 'recruitment_responses', 'recruitment_sheet_sync', 'recruitment_project']) {
+    for (const table of ['recruitment_response_locations', 'recruitment_response_reviews', 'recruitment_quality_results', 'recruitment_response_geo', 'recruitment_quality_criteria', 'recruitment_quality_config', 'recruitment_responses', 'recruitment_sheet_sync', 'recruitment_project']) {
       await ds.query(`DELETE FROM ${table}`);
     }
     await ds.getRepository(RecruitmentProject).insert({ tenantId: R.id, name: 'Frescas', driveId: 'abc', sheetIndex: 'Frescas-26' } as any);
@@ -291,4 +291,31 @@ suite('Calidad de las encuestas de la hoja (PostgreSQL)', () => {
     expect(new Date(parseSheetDate('28/11/2026 11:04')!).toISOString()).toBe('2026-11-28T16:04:00.000Z');
     expect(parseSheetDate('')).toBeNull();
   });
+  it('reasigna a mano la ubicación: la calidad usa la nueva, la lista la marca y se puede volver a la original', async () => {
+    await ds.query(`DELETE FROM recruitment_response_locations`);
+    await addRow(2, { B: 'U2', D: 'Ibagué', F: '0', G: '0', H: 'las quintas ' });
+    await addRow(3, { B: 'U3', D: 'IBAGUÉ', F: '4.6101', G: '-74.07', H: 'Las Quintas' });
+    await addRow(4, { B: 'U4', D: 'Bogotá', F: '4.6102', G: '-74.07', H: 'Las Quintas' });
+    await q.addCriterion(R.id, { type: 'geo_presente' });
+    await q.evaluate(R.id);
+    const id = (await resultOf(2)).id;
+    expect((await resultOf(2)).suggestion).toBe('anulada');
+    // Guía: otras encuestas del mismo barrio y municipio (sin importar mayúsculas ni espacios).
+    const ctx = await q.locationContext(R.id, id, 'H');
+    expect(ctx.value).toBe('las quintas');
+    expect(ctx.others.map((o) => o.rowNumber)).toEqual([3]);
+    await expect(q.setLocation(R.id, id, { lat: 40, lng: 3 })).rejects.toThrow('dentro de Colombia');
+    await q.setLocation(R.id, id, { lat: 4.6105, lng: -74.0705, reference: 'Barrio: las quintas' }, { name: 'Revisor' });
+    const settle = async (want: string) => {
+      for (let i = 0; i < 40 && (await resultOf(2)).suggestion !== want; i++) await new Promise((r) => setTimeout(r, 50));
+      await q.evaluate(R.id);
+      return resultOf(2);
+    };
+    const moved = await settle('aprobada');
+    expect(moved).toMatchObject({ suggestion: 'aprobada', lat: '4.6105', lng: '-74.0705', relocated: { originalLat: '0', originalLng: '0', reference: 'Barrio: las quintas', by: 'Revisor' } });
+    await q.clearLocation(R.id, id);
+    const back = await settle('anulada');
+    expect(back).toMatchObject({ suggestion: 'anulada', lat: '0', relocated: null });
+  });
 });
+

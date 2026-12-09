@@ -14,6 +14,9 @@ import { SurveySyncService } from './survey-sync.service';
 
 const PG_UNIQUE_VIOLATION = '23505';
 const OUTBOX_STATUSES = ['pending', 'failed', 'sent'];
+/** La lista de proyectos de Survey se guarda unos minutos para no consultar Survey en cada carga del panel. */
+const PROJECTS_TTL_MS = 5 * 60_000;
+let projectsCache: { at: number; items: { id: number; nombre: string; cliente: string | null; estado: number }[] } | null = null;
 
 /**
  * Estado y operación de la sincronización con Survey de una cuenta organización.
@@ -54,6 +57,25 @@ export class SurveySyncController {
     };
   }
 
+  /**
+   * Proyectos activos en Survey (estado 1) y cuáles ya trabajan en Smarter (vinculados a una cuenta de esta
+   * organización). Para el panel de la cuenta central.
+   */
+  @Get('projects-summary')
+  async projectsSummary(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
+    if (!projectsCache || Date.now() - projectsCache.at > PROJECTS_TTL_MS) {
+      projectsCache = { at: Date.now(), items: await this.sync.projects.listSurveyProjects() };
+    }
+    const linked: { survey_id: number; name: string; slug: string }[] = await this.ds.query(
+      `SELECT p.survey_id, coalesce(nullif(p.name, ''), t.name) AS name, t.slug FROM recruitment_project p JOIN tenants t ON t.id = p.tenant_id
+        WHERE p.organization_tenant_id = $1 AND p.survey_id IS NOT NULL`,
+      [tenantId],
+    );
+    const bySurvey = new Map(linked.map((l) => [Number(l.survey_id), l]));
+    const active = projectsCache.items.filter((p) => p.estado === 1);
+    const projects = active.map((p) => ({ id: p.id, nombre: p.nombre, cliente: p.cliente, smarter: bySurvey.get(p.id)?.name ?? null }));
+    return { active: active.length, inSmarter: projects.filter((p) => p.smarter).length, projects, checkedAt: new Date(projectsCache.at) };
+  }
   @Get('outbox')
   outbox(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Query('status') status?: string, @Query('limit') limit?: string) {
     const st = OUTBOX_STATUSES.includes(status ?? '') ? status : 'failed';

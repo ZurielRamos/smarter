@@ -241,6 +241,8 @@ export interface WorklistRow {
   estrato: string | null;
   lat: string | null;
   lng: string | null;
+  /** Ubicación reasignada a mano (lat/lng ya son las nuevas); null si son las de la fuente. */
+  relocated?: { originalLat: string | null; originalLng: string | null; reference: string | null; by: string | null; at: string } | null;
   geo: { match: string; distanciaM: number | null; municipio: string | null; comuna: string | null; estrato: number | null; estratoPct: number | null; manzana: string | null; hogares: number | null } | null;
   outcomes: Record<string, { outcome: QualityOutcome; detail: string }>;
   suggestion: QualitySuggestion | null;
@@ -397,6 +399,16 @@ export const qualityApi = {
   syncSources: async (tenantId: string) => (await api.post<{ smarterChanged: number }>(`/reclutamiento/${tenantId}/responses/sync`)).data,
   review: async (tenantId: string, body: { rowIds?: string[]; filter?: WorklistFilter; estado: ReviewEstado | null; note?: string }) =>
     (await api.post<{ updated: number }>(`/reclutamiento/${tenantId}/responses/review`, body)).data,
+  setLocation: async (tenantId: string, rowId: string, body: { lat: number; lng: number; reference?: string }) =>
+    (await api.put<{ ok: boolean; lat: number; lng: number }>(`/reclutamiento/${tenantId}/responses/${rowId}/location`, body)).data,
+  clearLocation: async (tenantId: string, rowId: string) => (await api.delete<{ ok: boolean }>(`/reclutamiento/${tenantId}/responses/${rowId}/location`)).data,
+  locationContext: async (tenantId: string, rowId: string, field: string) =>
+    (
+      await api.get<{ value: string; municipio: string | null; others: { id: string; rowNumber: number | null; lat: number; lng: number; relocated: boolean }[] }>(
+        `/reclutamiento/${tenantId}/responses/${rowId}/location/context`,
+        { params: { field } },
+      )
+    ).data,
   bySurveyor: async (tenantId: string) =>
     (await api.get<{ column: string | null; rows: { encuestador: string; encuestas: number; anuladas: number; revisar: number; aprobadas: number }[] }>(`/reclutamiento/${tenantId}/quality/by-surveyor`)).data,
 };

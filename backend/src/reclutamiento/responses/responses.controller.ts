@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { TenantAccessGuard } from '../../auth/tenant-access.guard';
 import { ModuleFeatureGuard } from '../../auth/module-feature.guard';
@@ -45,6 +45,22 @@ export class ResponsesController {
     return this.sources.syncNow(tenantId);
   }
 
+  /** Reasigna a mano la ubicación de una encuesta: { lat, lng, reference? }. */
+  @Put(':responseId/location')
+  setLocation(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('responseId', ParseUUIDPipe) responseId: string, @Body() body: Record<string, unknown>, @Req() req: any) {
+    const u = req.user ?? {};
+    return this.quality.setLocation(tenantId, responseId, body ?? {}, { id: u.id ?? u.sub, name: u.name || u.fullName || u.email });
+  }
+  /** Vuelve a la ubicación de la fuente. */
+  @Delete(':responseId/location')
+  clearLocation(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('responseId', ParseUUIDPipe) responseId: string) {
+    return this.quality.clearLocation(tenantId, responseId);
+  }
+  /** Guía para ubicar: encuestas con el mismo valor en `field` (p. ej. el barrio) y el mismo municipio. */
+  @Get(':responseId/location/context')
+  locationContext(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('responseId', ParseUUIDPipe) responseId: string, @Query('field') field: string) {
+    return this.quality.locationContext(tenantId, responseId, String(field ?? '').slice(0, 200));
+  }
   /** Estado final del revisor (cualquier miembro de la cuenta). */
   @Post('review')
   review(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Body() body: Record<string, any>, @Req() req: any) {

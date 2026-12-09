@@ -112,3 +112,34 @@ export class RecruitmentResponseReview {
   @UpdateDateColumn({ name: 'reviewed_at', type: 'timestamptz' })
   reviewedAt: Date;
 }
+
+/**
+ * Ubicación reasignada a mano por un revisor (p. ej. ubicando en el mapa el barrio declarado). Reemplaza las
+ * coordenadas de la fuente en la calidad y en la lista de encuestas; la fuente (la hoja) no se toca.
+ */
+@Entity('recruitment_response_locations')
+@Index(['projectId'])
+export class RecruitmentResponseLocation {
+  @PrimaryColumn({ name: 'row_id', type: 'uuid' })
+  rowId: string;
+  @Column({ name: 'project_id', type: 'uuid' })
+  projectId: string;
+  @Column({ type: 'double precision' })
+  lat: number;
+  @Column({ type: 'double precision' })
+  lng: number;
+  /** Coordenadas que traía la fuente cuando se reasignó (texto tal cual). */
+  @Column({ name: 'original_lat', type: 'varchar', length: 40, nullable: true })
+  originalLat: string | null;
+  @Column({ name: 'original_lng', type: 'varchar', length: 40, nullable: true })
+  originalLng: string | null;
+  /** Con qué se ubicó: el campo de la encuesta y su valor (p. ej. «43. Barrio: Las quintas»). */
+  @Column({ type: 'text', nullable: true })
+  reference: string | null;
+  @Column({ name: 'set_by', type: 'uuid', nullable: true })
+  setBy: string | null;
+  @Column({ name: 'set_by_name', type: 'varchar', length: 200, nullable: true })
+  setByName: string | null;
+  @UpdateDateColumn({ name: 'set_at', type: 'timestamptz' })
+  setAt: Date;
+}

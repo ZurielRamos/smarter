@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProjectMember } from './entities/project-member.entity';
 import { ContactSyncQueue } from './entities/contact-sync-queue.entity';
 import { NetworkStatus, NetworkStatusHistory, NetworkStatusOverride } from './entities/network-status.entity';
+import { NetworkDashboardService } from './network-dashboard.service';
 import { NetworkStatusService } from './network-status.service';
 import { ContactNetworkService } from './contact-network.service';
 import { NetworkInviteService } from './network-invite.service';
@@ -18,7 +19,7 @@ import { CampaignsModule } from '../campaigns/campaigns.module';
 @Module({
   imports: [TypeOrmModule.forFeature([ProjectMember, ContactSyncQueue, NetworkStatus, NetworkStatusOverride, NetworkStatusHistory]), RecordsModule, CampaignsModule],
   controllers: [ContactNetworkController],
-  providers: [ContactNetworkService, ContactNetworkWorker, NetworkInviteService, NetworkStatusService],
+  providers: [ContactNetworkService, ContactNetworkWorker, NetworkInviteService, NetworkStatusService, NetworkDashboardService],
   exports: [ContactNetworkService, NetworkStatusService],
 })
 export class ContactNetworkModule {}

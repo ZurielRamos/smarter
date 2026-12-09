@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Bookmark, Check, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Settings2, Sheet, ShieldCheck, Undo2, X } from "lucide-react";
+import { AlertTriangle, Bookmark, Check, ChevronLeft, Crosshair, ChevronRight, Loader2, RefreshCw, Search, Settings2, Sheet, ShieldCheck, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
@@ -9,6 +9,7 @@ import { SOURCE_LABELS, qualityApi, quotasApi, type Quota, type QuotaState, type
 import { SectionHeader } from "./SectionHeader";
 import { OUTCOME, REVIEW, SEVERITY_LABEL, SUGGESTION, apiError } from "./qualityUi";
 import { EncuestaContextMenu } from "./EncuestaContextMenu";
+import { ReubicarEncuestaModal } from "./ReubicarEncuestaModal";
 import { useTenantId } from "./useTenantId";
 
 const ago = (d: string | null) => {
@@ -49,6 +50,7 @@ export function EncuestasProyecto() {
   const [q, setQ] = useState(filter.q ?? "");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<WorklistRow | null>(null);
+  const [relocating, setRelocating] = useState<WorklistRow | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [bulk, setBulk] = useState<{ estado: ReviewEstado | null; scope: "selected" | "filter" } | null>(null);
@@ -538,10 +540,26 @@ export function EncuestasProyecto() {
                   review: (rowIds, estado) => (rowIds.length > 1 ? setBulk({ estado, scope: "selected" }) : review({ rowIds, estado })),
                   toggleSelect: (id) => toggle(id),
                   openContact: (contactId) => navigate(`/${slug}/clients/${contactId}`),
+                  relocate: (r) => setRelocating(r),
                 }}
               />
             )}
-            {open && <DetailPanel row={open} data={data} quotas={quotas} onClose={() => setOpen(null)} onReview={(estado, note) => review({ rowIds: [open.id], estado, note })} />}
+            {open && (
+              <DetailPanel row={open} data={data} quotas={quotas} onClose={() => setOpen(null)} onReview={(estado, note) => review({ rowIds: [open.id], estado, note })} onRelocate={() => setRelocating(open)} />
+            )}
+            {relocating && (
+              <ReubicarEncuestaModal
+                tenantId={tenantId}
+                row={relocating}
+                fields={data.fields}
+                title={ref(relocating)}
+                onClose={() => setRelocating(null)}
+                onSaved={() => {
+                  setRelocating(null);
+                  load();
+                }}
+              />
+            )}
           </div>
           <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs text-muted-foreground">
             <span>
@@ -615,7 +633,21 @@ function BulkButtons({ onPick }: { onPick: (estado: ReviewEstado | null) => void
 }
 
 /** Detalle de una encuesta: criterios, cruce con el DANE, mapa, revisión y todas las respuestas. */
-function DetailPanel({ row, data, quotas, onClose, onReview }: { row: WorklistRow; data: Worklist; quotas: Quota[]; onClose: () => void; onReview: (estado: ReviewEstado | null, note?: string) => Promise<void> }) {
+function DetailPanel({
+  row,
+  data,
+  quotas,
+  onClose,
+  onReview,
+  onRelocate,
+}: {
+  row: WorklistRow;
+  data: Worklist;
+  quotas: Quota[];
+  onClose: () => void;
+  onReview: (estado: ReviewEstado | null, note?: string) => Promise<void>;
+  onRelocate: () => void;
+}) {
   const [note, setNote] = useState(row.review?.note ?? "");
   const [saving, setSaving] = useState(false);
   useEffect(() => setNote(row.review?.note ?? ""), [row.id, row.review?.note]);
@@ -729,9 +761,32 @@ function DetailPanel({ row, data, quotas, onClose, onReview }: { row: WorklistRo
             </ul>
           )}
         </section>
-        {hasPoint && (
+        {!hasPoint && (
           <section className="space-y-1.5">
             <h4 className="font-semibold text-foreground">Ubicación</h4>
+            <p className="text-muted-foreground">La encuesta no trae coordenadas válidas.</p>
+            <button type="button" className={secondaryButton} onClick={onRelocate}>
+              <Crosshair className="h-3.5 w-3.5" /> Reasignar ubicación
+            </button>
+          </section>
+        )}
+        {hasPoint && (
+          <section className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <h4 className="font-semibold text-foreground">Ubicación</h4>
+              {row.relocated && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-200">Reasignada</span>}
+              <button type="button" className="ml-auto inline-flex items-center gap-1 font-medium text-brand-700 hover:underline" onClick={onRelocate}>
+                <Crosshair className="h-3.5 w-3.5" /> Reasignar
+              </button>
+            </div>
+            {row.relocated && (
+              <p className="text-muted-foreground">
+                {row.relocated.by ? `Por ${row.relocated.by} · ` : ""}
+                {new Date(row.relocated.at).toLocaleString("es-CO")}
+                {row.relocated.reference ? ` · ${row.relocated.reference}` : ""}
+                {row.relocated.originalLat ? ` · fuente: ${row.relocated.originalLat}, ${row.relocated.originalLng}` : ""}
+              </p>
+            )}
             {row.geo?.manzana ? (
               <p className="text-muted-foreground">
                 {row.geo.municipio}

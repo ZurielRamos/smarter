@@ -27,10 +27,11 @@ import { QuotasController } from './quotas/quotas.controller';
 import { RecruitmentSurveyorScore, RecruitmentSurveyorScoreHistory } from './scoring/surveyor-score.entity';
 import { ScoringService } from './scoring/scoring.service';
 import { NetworkScoreController, ScoringController } from './scoring/scoring.controller';
+import { RecruitmentDashboardController } from './dashboard/dashboard.controller';
 import { RecruitmentSheetSync } from './sheet/sheet-sync-state.entity';
 import { SheetSyncService } from './sheet/sheet-sync.service';
 import { SheetSyncWorker } from './sheet/sheet-sync.worker';
-import { RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseReview, RecruitmentResponseGeo } from './quality/quality.entity';
+import { RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseReview, RecruitmentResponseGeo, RecruitmentResponseLocation } from './quality/quality.entity';
 import { QualityService } from './quality/quality.service';
 import { QualityController } from './quality/quality.controller';
 import { GeoModule } from '../geo/geo.module';
@@ -41,8 +42,8 @@ import { GeoModule } from '../geo/geo.module';
  * Tenant se registra aquí porque lo necesita ModuleFeatureGuard.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([RecruitmentProject, RecruitmentSegment, RecruitmentQuestionnaireColumn, Survey, Tenant, Organization, ResponseReview, ResponseReviewComment, ResponseCorrection, RecruitmentResponse, RecruitmentSmarterSync, RecruitmentSheetSync, RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseGeo, RecruitmentResponseReview, RecruitmentQuota, RecruitmentSurveyorScore, RecruitmentSurveyorScoreHistory]), GeoModule, SurveySyncModule],
-  controllers: [ProjectController, ReviewController, QualityController, ResponsesController, QuotasController, ScoringController, NetworkScoreController],
+  imports: [TypeOrmModule.forFeature([RecruitmentProject, RecruitmentSegment, RecruitmentQuestionnaireColumn, Survey, Tenant, Organization, ResponseReview, ResponseReviewComment, ResponseCorrection, RecruitmentResponse, RecruitmentSmarterSync, RecruitmentSheetSync, RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseGeo, RecruitmentResponseReview, RecruitmentResponseLocation, RecruitmentQuota, RecruitmentSurveyorScore, RecruitmentSurveyorScoreHistory]), GeoModule, SurveySyncModule],
+  controllers: [ProjectController, ReviewController, QualityController, ResponsesController, QuotasController, ScoringController, NetworkScoreController, RecruitmentDashboardController],
   providers: [ProjectService, SegmentsService, QuestionnaireService, ReviewService, SheetSyncService, SheetSyncWorker, QualityService, SmarterSourceService, ResponseSourcesService, QuotasService, ScoringService],
 })
 export class ReclutamientoModule {}

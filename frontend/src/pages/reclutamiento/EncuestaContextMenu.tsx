@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Ban, Check, ClipboardCopy, Eye, Filter, MapPin, Search, SquareCheck, Undo2, User, X } from "lucide-react";
+import { Ban, Check, ClipboardCopy, Crosshair, Eye, Filter, MapPin, Search, SquareCheck, Undo2, User, X } from "lucide-react";
 import type { Quota, Worklist, WorklistRow } from "@/services/reclutamiento";
 import { OUTCOME, SUGGESTION } from "./qualityUi";
 
@@ -11,6 +11,8 @@ export interface MenuAction {
   review: (rowIds: string[], estado: "aprobada" | "anulada" | null) => void;
   toggleSelect: (id: string) => void;
   openContact: (contactId: string) => void;
+  /** Reasignar a mano la ubicación (modal con mapa). */
+  relocate: (r: WorklistRow) => void;
 }
 
 /**
@@ -124,6 +126,7 @@ export function EncuestaContextMenu({
         <Item icon={<Eye />} label="Ver detalle" onClick={run(() => actions.open(row))} />
         <Item icon={<SquareCheck />} label={selected.has(row.id) ? "Quitar de la selección" : "Seleccionar"} onClick={run(() => actions.toggleSelect(row.id))} />
         {row.surveyor?.contactId && row.surveyor.where === "proyecto" && <Item icon={<User />} label="Abrir el contacto del encuestador" onClick={run(() => actions.openContact(row.surveyor!.contactId!))} />}
+        <Item icon={<Crosshair />} label={row.relocated ? "Reasignar ubicación (ya reasignada)" : "Reasignar ubicación"} onClick={run(() => actions.relocate(row))} />
         {hasPoint && <Item icon={<MapPin />} label="Abrir en Google Maps" onClick={run(() => window.open(`https://www.google.com/maps?q=${lat},${lng}`, "_blank", "noopener"))} />}
         {cell?.value && <Item icon={<ClipboardCopy />} label="Copiar el valor" hint={cell.label} onClick={run(() => navigator.clipboard?.writeText(cell.value))} />}
         {cedula && <Item icon={<ClipboardCopy />} label="Copiar la cédula del encuestador" onClick={run(() => navigator.clipboard?.writeText(cedula))} />}
