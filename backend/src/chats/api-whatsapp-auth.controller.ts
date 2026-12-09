@@ -16,7 +16,19 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Tenant } from '../tenants/tenant.entity';
 import { Inbox } from './inbox.entity';
+import { ChatsService } from './chats.service';
 import { TenantRole, isAdminRole } from '../users/enums/tenant-role.enum';
+
+interface SendTemplateBody {
+  inboxId: string;
+  to: string;
+  name?: string;
+  templateName: string;
+  languageCode?: string;
+  variables?: string[] | Record<string, string>;
+  header?: string;
+  buttons?: string[];
+}
 
 interface SendAuthTemplateBody {
   inboxId: string;
@@ -37,6 +49,7 @@ export class ApiWhatsappAuthController {
   private readonly logger = new Logger(ApiWhatsappAuthController.name);
 
   constructor(
+    private readonly chatsService: ChatsService,
     @InjectRepository(Tenant)
     private readonly tenantRepo: Repository<Tenant>,
     @InjectRepository(Inbox)
@@ -80,6 +93,60 @@ export class ApiWhatsappAuthController {
     } catch {
       return preferred;
     }
+  }
+
+  /**
+   * POST /api/v1/:slug/whatsapp/send-template
+   * Envía una plantilla de WhatsApp con sus variables a un teléfono. Si el
+   * teléfono no está en contactos, lo crea (con `name` si se envía). Solo administradores.
+   */
+  @Post('send-template')
+  async sendTemplate(
+    @Req() req: any,
+    @Param('slug') slug: string,
+    @Body() body: SendTemplateBody,
+  ) {
+    const { tenantId, role } = await this.resolveTenant(req.user, slug);
+    if (!isAdminRole(role)) {
+      throw new ForbiddenException('Necesitas permisos de administrador para esta acción.');
+    }
+    const inboxId = String(body?.inboxId || '').trim();
+    const templateName = String(body?.templateName || '').trim();
+    const to = String(body?.to || '').replace(/[^\d]/g, '');
+    if (!inboxId) throw new BadRequestException('inboxId es requerido');
+    if (!templateName) throw new BadRequestException('templateName es requerido');
+    if (to.length < 8 || to.length > 15) {
+      throw new BadRequestException('to debe ser un teléfono válido con código de país');
+    }
+    const vars = body.variables;
+    if (vars != null && typeof vars !== 'object') {
+      throw new BadRequestException('variables debe ser un arreglo u objeto');
+    }
+    if (body.buttons != null && !Array.isArray(body.buttons)) {
+      throw new BadRequestException('buttons debe ser un arreglo');
+    }
+    const result = await this.chatsService.sendTemplateToPhone({
+      tenantId,
+      inboxId,
+      phone: to,
+      name: body.name != null ? String(body.name).slice(0, 200) : undefined,
+      templateName,
+      languageCode: body.languageCode ? String(body.languageCode).trim() : undefined,
+      variables: vars as any,
+      header: body.header != null ? String(body.header) : undefined,
+      buttons: body.buttons?.map(String),
+      performedBy: req.user?.id,
+    });
+    return {
+      success: true,
+      messageId: result.message.id,
+      externalId: result.message.externalId,
+      conversationId: result.conversationId,
+      contactId: result.recordId,
+      contactCreated: result.contactCreated,
+      to,
+      templateName,
+    };
   }
 
   /**

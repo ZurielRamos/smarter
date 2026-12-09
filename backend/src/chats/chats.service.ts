@@ -2638,6 +2638,13 @@ export class ChatsService {
     conversation.unreadCount = (conversation.unreadCount || 0) + 1;
     if (contactName && !conversation.contactName)
       conversation.contactName = contactName;
+    // Conversación creada con el teléfono como nombre: reemplazarlo por el
+    // nombre del perfil de WhatsApp.
+    if (
+      contact?.profile?.name &&
+      conversation.contactName?.replace(/\D/g, '') === contactPhone
+    )
+      conversation.contactName = contact.profile.name;
 
     // Link conversation to client record. La vinculación/reconciliación de
     // identidades NUNCA debe abortar el procesamiento del mensaje ni el emit en
@@ -2661,6 +2668,14 @@ export class ChatsService {
           where: { id: conversation.recordId },
         });
         if (record) {
+          // Contacto creado sin nombre (p. ej. por la API de plantillas): usar el
+          // nombre del perfil de WhatsApp en cuanto el contacto escribe.
+          const profileName = contact?.profile?.name?.trim();
+          if (profileName && !record.firstName && !record.lastName) {
+            const parts = profileName.split(' ');
+            record.firstName = parts[0] || null;
+            record.lastName = parts.slice(1).join(' ') || null;
+          }
           if (waId && !this.isWhatsAppIdentityId(waId) && !record.phone) {
             // Evitar violar uq_clients_tenant_phone si el teléfono ya es de otro contacto.
             if (
@@ -8379,12 +8394,12 @@ export class ChatsService {
     inbox: Inbox,
     templateName: string,
     preferredLanguage: string,
-  ): Promise<{ language: string; components?: any[] }> {
+  ): Promise<{ language: string; components?: any[]; category?: string }> {
     const preferred = (preferredLanguage || '').trim();
     if (!inbox.wabaId || !inbox.accessToken) return { language: preferred || 'es' };
     try {
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${inbox.wabaId}/message_templates?fields=name,language,status,components&name=${encodeURIComponent(templateName)}&limit=50&access_token=${inbox.accessToken}`,
+        `https://graph.facebook.com/v21.0/${inbox.wabaId}/message_templates?fields=name,language,status,category,components&name=${encodeURIComponent(templateName)}&limit=50&access_token=${inbox.accessToken}`,
       );
       const data = await res.json();
       const all: any[] = Array.isArray(data.data) ? data.data : [];
@@ -8403,7 +8418,11 @@ export class ChatsService {
         langs[0] ||
         'es';
       const match = translations.find((t) => String(t.language) === language);
-      return { language, components: match?.components };
+      return {
+        language,
+        components: match?.components,
+        category: match?.category,
+      };
     } catch (err) {
       console.warn(
         '[Templates] resolveTemplateLanguage failed:',
@@ -9052,6 +9071,213 @@ export class ChatsService {
     await this.conversationRepo.save(conversation);
 
     return saved;
+  }
+
+  /**
+   * Envía una plantilla de WhatsApp a un teléfono (API pública). Si el teléfono
+   * no está en contactos crea el contacto (con `name` si se envió; si no, el
+   * nombre del perfil de WhatsApp se completa cuando el contacto escribe) y su
+   * conversación en la bandeja. Arma los components de Meta a partir de la
+   * definición aprobada de la plantilla y de las variables recibidas.
+   */
+  async sendTemplateToPhone(params: {
+    tenantId: string;
+    inboxId: string;
+    phone: string;
+    name?: string;
+    templateName: string;
+    languageCode?: string;
+    variables?: string[] | Record<string, string>;
+    header?: string;
+    buttons?: string[];
+    performedBy?: string;
+  }): Promise<{
+    message: Message;
+    conversationId: string;
+    recordId: string;
+    contactCreated: boolean;
+  }> {
+    const inbox = await this.inboxRepo.findOne({
+      where: { id: params.inboxId },
+    });
+    if (!inbox || inbox.tenantId !== params.tenantId)
+      throw new NotFoundException('Bandeja no encontrada');
+    if (inbox.channel !== 'whatsapp' || !inbox.accessToken)
+      throw new BadRequestException(
+        'La bandeja no es un canal de WhatsApp conectado',
+      );
+    const phone = params.phone.replace(/\D/g, '');
+    // Validar la plantilla ANTES de crear contacto/conversación.
+    const resolved = await this.resolveTemplate(
+      inbox,
+      params.templateName,
+      params.languageCode || 'es',
+    );
+    if (!resolved.components)
+      throw new BadRequestException(
+        `No se encontró la plantilla "${params.templateName}" en Meta`,
+      );
+    const { components, renderedContent } = this.buildTemplateComponents(
+      resolved.components,
+      params,
+    );
+    const existing = await this.findRecordByPhoneFlexible(
+      phone,
+      params.tenantId,
+    );
+    const record = await this.findOrCreateRecordByPhone(
+      phone,
+      params.tenantId,
+      existing ? undefined : params.name?.trim() || undefined,
+      inbox.id,
+      null,
+      phone,
+    );
+    const conversation = await this.findOrCreateConversationForRecord(
+      inbox.id,
+      record.id,
+    );
+    const message = await this.sendTemplateMessage(
+      conversation.id,
+      params.templateName,
+      resolved.language,
+      components,
+      undefined,
+      renderedContent,
+      resolved.components,
+      resolved.category,
+      params.performedBy,
+    );
+    if (message.status === 'failed') {
+      const note = await this.messageRepo.findOne({
+        where: { conversationId: conversation.id, messageType: 'system' },
+        order: { createdAt: 'DESC' },
+      });
+      throw new BadRequestException(
+        note?.content ||
+          `No se pudo enviar la plantilla "${params.templateName}"`,
+      );
+    }
+    return {
+      message,
+      conversationId: conversation.id,
+      recordId: record.id,
+      contactCreated: !existing,
+    };
+  }
+
+  /**
+   * Convierte las variables recibidas por la API en los `components` de la
+   * Cloud API de Meta, validando contra la definición de la plantilla.
+   * `variables` array = parámetros posicionales ({{1}}, {{2}}...); objeto =
+   * parámetros con nombre ({{nombre}}). `header`: texto de la variable del
+   * encabezado, o URL si el encabezado es imagen/video/documento.
+   * `buttons`: valor de la variable de cada botón URL, en orden.
+   */
+  private buildTemplateComponents(
+    def: any[],
+    input: {
+      variables?: string[] | Record<string, string>;
+      header?: string;
+      buttons?: string[];
+    },
+  ): { components: any[]; renderedContent: string } {
+    const upper = (v: any) => String(v || '').toUpperCase();
+    const components: any[] = [];
+    const vars = input.variables;
+    let rendered = '';
+
+    const bodyDef = def.find((c) => upper(c?.type) === 'BODY');
+    if (bodyDef) {
+      const text: string = bodyDef.text || '';
+      const found: string[] = (text.match(/\{\{\s*([^}\s]+)\s*\}\}/g) || []).map(
+        (m) => m.replace(/[{}\s]/g, ''),
+      );
+      const unique = [...new Set(found)];
+      const isNamed = unique.some((n) => !/^\d+$/.test(n));
+      const values: Record<string, string> = {};
+      if (unique.length) {
+        if (isNamed) {
+          if (!vars || Array.isArray(vars))
+            throw new BadRequestException(
+              `La plantilla usa variables con nombre; envía "variables" como objeto con: ${unique.join(', ')}`,
+            );
+          const obj = vars as Record<string, string>;
+          const missing = unique.filter((n) => obj[n] == null);
+          if (missing.length)
+            throw new BadRequestException(
+              `Faltan variables: ${missing.join(', ')}`,
+            );
+          unique.forEach((n) => (values[n] = String(obj[n])));
+        } else {
+          const list = Array.isArray(vars)
+            ? vars
+            : vars
+              ? unique.map((n) => (vars as Record<string, string>)[n])
+              : [];
+          if (list.length < unique.length || list.some((v) => v == null))
+            throw new BadRequestException(
+              `La plantilla requiere ${unique.length} variable(s) en "variables"`,
+            );
+          unique.forEach((n, i) => (values[n] = String(list[i])));
+        }
+        components.push({
+          type: 'body',
+          parameters: unique.map((n) => ({
+            type: 'text',
+            ...(isNamed ? { parameter_name: n } : {}),
+            text: values[n],
+          })),
+        });
+      }
+      rendered = text.replace(
+        /\{\{\s*([^}\s]+)\s*\}\}/g,
+        (m, n) => values[n] ?? m,
+      );
+    }
+
+    const headerDef = def.find((c) => upper(c?.type) === 'HEADER');
+    if (headerDef) {
+      const fmt = upper(headerDef.format);
+      if (fmt === 'TEXT' && /\{\{/.test(headerDef.text || '')) {
+        if (!input.header)
+          throw new BadRequestException(
+            'La plantilla requiere "header" (variable del encabezado)',
+          );
+        components.push({
+          type: 'header',
+          parameters: [{ type: 'text', text: String(input.header) }],
+        });
+        rendered = `${String(headerDef.text).replace(/\{\{[^}]+\}\}/, String(input.header))}\n${rendered}`;
+      } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(fmt) && input.header) {
+        const kind = fmt.toLowerCase();
+        components.push({
+          type: 'header',
+          parameters: [{ type: kind, [kind]: { link: String(input.header) } }],
+        });
+      }
+    }
+
+    const buttonsDef: any[] =
+      def.find((c) => upper(c?.type) === 'BUTTONS')?.buttons || [];
+    let urlIdx = 0;
+    buttonsDef.forEach((b, index) => {
+      if (upper(b?.type) === 'URL' && /\{\{/.test(b?.url || '')) {
+        const value = input.buttons?.[urlIdx++];
+        if (value == null)
+          throw new BadRequestException(
+            `La plantilla requiere un valor en "buttons" para el botón "${b.text || index}"`,
+          );
+        components.push({
+          type: 'button',
+          sub_type: 'url',
+          index: String(index),
+          parameters: [{ type: 'text', text: String(value) }],
+        });
+      }
+    });
+
+    return { components, renderedContent: rendered };
   }
 
   // === LABELS ===

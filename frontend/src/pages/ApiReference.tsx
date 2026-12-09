@@ -781,6 +781,53 @@ const note = await response.json();`,
 }`,
           },
           {
+            id: "send-template",
+            method: "POST",
+            label: "Enviar plantilla",
+            path: "/api/v1/{cuenta}/whatsapp/send-template",
+            description: "Envía una plantilla de WhatsApp aprobada en Meta, con sus variables, a un teléfono. Si el teléfono no está en contactos, se crea el contacto y su conversación. Solo administradores.",
+            body: `{
+  "inboxId": "i1j2k3l4-m5n6-7890-opqr-stuvwxyz1234",
+  "to": "573001234567",
+  "name": "Juan Pérez",
+  "templateName": "recordatorio_pago",
+  "languageCode": "es",
+  "variables": ["Juan", "150.000", "15 de agosto"],
+  "header": "https://ejemplo.com/factura.pdf",
+  "buttons": ["abc123"]
+}`,
+            bodyDescription: "inboxId: bandeja de WhatsApp desde la que se envía. to: teléfono con código de país y sin el signo +, por ejemplo 573001234567. name es opcional: solo se usa si el teléfono no está en contactos; si se omite, el contacto se crea sin nombre y toma el de su perfil de WhatsApp cuando escribe. templateName: nombre de la plantilla en Meta. languageCode es opcional (default: 'es'). variables: valores de {{1}}, {{2}}... del cuerpo, en orden (arreglo); si la plantilla usa variables con nombre, envía un objeto, por ejemplo {\"nombre\": \"Juan\"}. header es opcional: texto de la variable del encabezado, o URL pública si el encabezado es imagen, video o documento. buttons es opcional: valor de la variable de cada botón de URL, en orden. El envío consume créditos según la categoría de la plantilla y falla si el contacto tiene desactivado el opt-in de WhatsApp.",
+            curl: `const response = await fetch(
+  "https://smarter.strategee.us/api/v1/supergiros/whatsapp/send-template",
+  {
+    method: "POST",
+    headers: {
+      "x-api-token": "tu_token_de_api",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      inboxId: "i1j2k3l4-m5n6-7890-opqr-stuvwxyz1234",
+      to: "573001234567",
+      name: "Juan Pérez",
+      templateName: "recordatorio_pago",
+      languageCode: "es",
+      variables: ["Juan", "150.000", "15 de agosto"]
+    })
+  }
+);
+const result = await response.json();`,
+            response: `{
+  "success": true,
+  "messageId": "m4d5e6f7-g8h9-0123-defg-456789012345",
+  "externalId": "wamid.HBgLNTczMDAxMjM0NTY3FQIAERgS",
+  "conversationId": "c1d2e3f4-a5b6-7890-cdef-1234567890ab",
+  "contactId": "r1s2t3u4-v5w6-7890-abcd-ef1234567890",
+  "contactCreated": true,
+  "to": "573001234567",
+  "templateName": "recordatorio_pago"
+}`,
+          },
+          {
             id: "send-auth-template",
             method: "POST",
             label: "Enviar plantilla de autenticación",
