@@ -100,6 +100,16 @@ export interface FlowEffects {
 
   /** Plantillas de WhatsApp por enviar («Enviar plantilla»), en orden. Las envía ChatsService. */
   templateSends: FlowTemplateSend[];
+  /** Validación telefónica (reclutamiento): resultado y respuestas de la encuesta {{validacion_id}}. */
+  validations?: FlowValidationEffect[];
+}
+export interface FlowValidationEffect {
+  validationId: string;
+  kind: 'result' | 'answer';
+  /** result: estado; answer: nombre de la respuesta */
+  key: string;
+  /** result: nota; answer: valor */
+  value: string;
 }
 /**
  * Plantilla por enviar. Los valores de las variables van sin resolver y con una
@@ -1072,6 +1082,20 @@ export class ConversationFlowEngine {
                   templateVariables: action.templateVariables ?? {},
                   variables: { ...variables },
                   recipients,
+                });
+                break;
+              }
+              case 'validation_result':
+              case 'validation_answer': {
+                // Sin validación en la conversación (el flujo no empezó por una validación) no hay nada que marcar.
+                const validationId = String(variables.validacion_id ?? '').trim();
+                const key = action.type === 'validation_result' ? String(action.validationResult ?? '') : String(action.variable ?? '').trim();
+                if (!validationId || !key) break;
+                (result.effects.validations ??= []).push({
+                  validationId,
+                  kind: action.type === 'validation_result' ? 'result' : 'answer',
+                  key,
+                  value: this.interpolate(action.value || '', variables, context).trim(),
                 });
                 break;
               }

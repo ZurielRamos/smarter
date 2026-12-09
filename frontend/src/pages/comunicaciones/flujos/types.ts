@@ -236,7 +236,10 @@ export type FlowActionType =
   | "handoff"
   | "resolve"
   // Plantilla de WhatsApp
-  | "send_template";
+  | "send_template"
+  // Cuentas de reclutamiento: validación telefónica de la encuesta ({{validacion_id}})
+  | "validation_result"
+  | "validation_answer";
 
 /** A quién se envía la plantilla. */
 export interface FlowTemplateRecipients {
@@ -336,6 +339,8 @@ export interface FlowAction {
   templateComponents?: any[];
   templateVariables?: Record<string, string>;
   recipients?: FlowTemplateRecipients;
+  /** validation_result: confirmada | negada | sin_respuesta | numero_invalido | por_llamar (nota en `value`) */
+  validationResult?: string;
 }
 
 export interface FlowNodeData {
@@ -558,6 +563,17 @@ export const ACTION_LABELS: Record<FlowActionType, string> = {
   handoff: "Transferir a un agente",
   resolve: "Marcar como resuelta",
   send_template: "Enviar plantilla",
+  validation_result: "Resultado de la validación",
+  validation_answer: "Guardar respuesta de validación",
+};
+/** Acciones que solo existen en las cuentas de reclutamiento. */
+export const RECRUITMENT_ACTIONS = new Set<FlowActionType>(["validation_result", "validation_answer"]);
+export const VALIDATION_RESULT_LABELS: Record<string, string> = {
+  confirmada: "Confirmó la encuesta",
+  negada: "Negó la encuesta",
+  sin_respuesta: "No respondió",
+  numero_invalido: "Número equivocado",
+  por_llamar: "Pasar a llamada",
 };
 
 export const NODE_LABELS: Record<FlowNodeType, string> = {

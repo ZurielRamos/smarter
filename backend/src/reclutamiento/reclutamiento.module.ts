@@ -35,6 +35,11 @@ import { RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQuali
 import { QualityService } from './quality/quality.service';
 import { QualityController } from './quality/quality.controller';
 import { GeoModule } from '../geo/geo.module';
+import { ChatsModule } from '../chats/chats.module';
+import { RecruitmentValidation, RecruitmentValidationConfig, RecruitmentValidationEvent } from './validation/validation.entity';
+import { ValidationService } from './validation/validation.service';
+import { ValidationController } from './validation/validation.controller';
+import { ValidationWorker } from './validation/validation.worker';
 
 /**
  * Módulo Reclutamiento: cada cuenta con el feature flag `reclutamiento` tiene un
@@ -42,8 +47,8 @@ import { GeoModule } from '../geo/geo.module';
  * Tenant se registra aquí porque lo necesita ModuleFeatureGuard.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([RecruitmentProject, RecruitmentSegment, RecruitmentQuestionnaireColumn, Survey, Tenant, Organization, ResponseReview, ResponseReviewComment, ResponseCorrection, RecruitmentResponse, RecruitmentSmarterSync, RecruitmentSheetSync, RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseGeo, RecruitmentResponseReview, RecruitmentResponseLocation, RecruitmentQuota, RecruitmentSurveyorScore, RecruitmentSurveyorScoreHistory]), GeoModule, SurveySyncModule],
-  controllers: [ProjectController, ReviewController, QualityController, ResponsesController, QuotasController, ScoringController, NetworkScoreController, RecruitmentDashboardController],
-  providers: [ProjectService, SegmentsService, QuestionnaireService, ReviewService, SheetSyncService, SheetSyncWorker, QualityService, SmarterSourceService, ResponseSourcesService, QuotasService, ScoringService],
+  imports: [TypeOrmModule.forFeature([RecruitmentProject, RecruitmentSegment, RecruitmentQuestionnaireColumn, Survey, Tenant, Organization, ResponseReview, ResponseReviewComment, ResponseCorrection, RecruitmentResponse, RecruitmentSmarterSync, RecruitmentSheetSync, RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseGeo, RecruitmentResponseReview, RecruitmentResponseLocation, RecruitmentQuota, RecruitmentSurveyorScore, RecruitmentSurveyorScoreHistory, RecruitmentValidationConfig, RecruitmentValidation, RecruitmentValidationEvent]), GeoModule, SurveySyncModule, ChatsModule],
+  controllers: [ProjectController, ReviewController, QualityController, ResponsesController, QuotasController, ScoringController, NetworkScoreController, RecruitmentDashboardController, ValidationController],
+  providers: [ProjectService, SegmentsService, QuestionnaireService, ReviewService, SheetSyncService, SheetSyncWorker, QualityService, SmarterSourceService, ResponseSourcesService, QuotasService, ScoringService, ValidationService, ValidationWorker],
 })
 export class ReclutamientoModule {}

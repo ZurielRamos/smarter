@@ -4542,6 +4542,88 @@ export class ChatsService {
   }
 
   /**
+   * Efectos de validación telefónica de los flujos (acciones de reclutamiento). Lo registra el módulo de
+   * reclutamiento al iniciar; sin él, esas acciones no hacen nada.
+   */
+  validationEffectsHandler:
+    | ((tenantId: string, conversationId: string, items: NonNullable<FlowRunResult['effects']['validations']>) => Promise<void>)
+    | null = null;
+
+  /**
+   * Validación telefónica (reclutamiento): envía la plantilla al encuestado y deja el flujo asignado para cuando
+   * responda (en las 72 h siguientes), con las variables de la validación en la conversación. Busca el contacto
+   * por teléfono en la cuenta; si no existe lo crea con `flags` en sus datos (p. ej. para que no entre a la red).
+   */
+  async sendValidationTemplate(opts: {
+    tenantId: string;
+    inboxId: string;
+    phone: string;
+    name: string | null;
+    flowId: string | null;
+    template: { name: string; language: string; category?: string; components?: any[] };
+    values: Record<string, string>;
+    variables: Record<string, string>;
+    flags: Record<string, unknown>;
+  }): Promise<{ conversationId: string; recordId: string; messageId: string }> {
+    const inbox = await this.inboxRepo.findOne({ where: { id: opts.inboxId, tenantId: opts.tenantId } });
+    if (!inbox || inbox.channel !== 'whatsapp') throw new BadRequestException('El canal de WhatsApp de la validación ya no existe');
+    let flow: ConversationFlow | null = null;
+    if (opts.flowId) {
+      flow = await this.conversationFlowsService.loadForTenant(opts.tenantId, opts.flowId);
+      if (!flow || flow.status !== 'active') throw new BadRequestException('El flujo de la validación no existe o no está activo');
+    }
+    let record = await this.findRecordByPhoneFlexible(opts.phone, opts.tenantId);
+    if (!record) {
+      const parts = (opts.name || '').trim().split(/\s+/).filter(Boolean);
+      record = await this.clientRecordRepo.save(
+        this.clientRecordRepo.create({
+          tenantId: opts.tenantId,
+          phone: opts.phone,
+          firstName: parts[0] || null,
+          lastName: parts.slice(1).join(' ') || null,
+          status: 'active',
+          channelSource: inbox.id,
+          customData: { ...opts.flags },
+        } as Partial<ClientRecord>),
+      );
+    } else if (record.deletedAt) {
+      record.deletedAt = null;
+      await this.clientRecordRepo.save(record);
+    }
+    const conv = await this.findOrCreateConversationForRecord(inbox.id, record.id);
+    const sent = await this.sendTemplateMessage(
+      conv.id,
+      opts.template.name,
+      opts.template.language || 'es',
+      this.buildAutomationTemplateComponents(opts.template.components, record, opts.values),
+      undefined,
+      `[Plantilla: ${opts.template.name}]`,
+      opts.template.components,
+      opts.template.category,
+    );
+    if (sent.status === 'failed') throw new BadRequestException(`WhatsApp no aceptó la plantilla «${opts.template.name}» (revisa la nota en la conversación)`);
+    if (flow) await this.messageRepo.update(sent.id, { replyFlowId: flow.id, replyFlowSource: 'automation' });
+    // Las variables viven en la conversación: el flujo las verá al empezar. Un flujo anterior que siguiera
+    // esperando ya no aplica.
+    await this.withInboundLock(`flow:${conv.id}`, async () => {
+      const fresh = await this.conversationRepo.findOne({ where: { id: conv.id } });
+      if (!fresh) return;
+      fresh.flowVariables = { ...(fresh.flowVariables || {}), ...opts.variables, trigger_type: 'automation' };
+      if (flow && fresh.flowState) {
+        fresh.flowState = null;
+        await this.flowTimersService.cancelForConversation(fresh.id).catch(() => {});
+      }
+      await this.conversationRepo.save(fresh);
+    });
+    await this.createSystemNote(
+      conv.id,
+      `📞 Validación telefónica: se envió la plantilla «${opts.template.name}»${flow ? ` y el flujo «${flow.name}» empezará cuando responda` : ''}.`,
+      opts.tenantId,
+    ).catch(() => undefined);
+    return { conversationId: conv.id, recordId: record.id, messageId: sent.id };
+  }
+
+  /**
    * Conversación donde iniciar un flujo desde la API: por id, por contacto del
    * CRM o por teléfono (en una bandeja). Con teléfono se busca el contacto por
    * los últimos 10 dígitos; si no existe, una conversación con ese número.
@@ -5010,6 +5092,14 @@ export class ChatsService {
       }
     }
 
+    // Validación telefónica (reclutamiento): resultado y respuestas que marcó el flujo.
+    if (effects.validations?.length) {
+      if (this.validationEffectsHandler) {
+        await this.validationEffectsHandler(inbox.tenantId, conversation.id, effects.validations).catch((err) =>
+          console.warn('[ConversationFlow] Validation effects failed:', err?.message || err),
+        );
+      }
+    }
     if (effects.handoff) {
       await this.createSystemNote(
         conversation.id,

@@ -21,7 +21,7 @@ import {
   Hourglass,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ACTION_LABELS, VALIDATION_LABELS, type FlowNodeData } from "./types";
+import { ACTION_LABELS, VALIDATION_LABELS, VALIDATION_RESULT_LABELS, type FlowNodeData } from "./types";
 import { sendTemplateIssue } from "./sendTemplate";
 import { FlowEditorContext, FlowVariablesContext } from "./editorContext";
 import { conditionIssues, describeBranch } from "./conditions";
@@ -378,6 +378,15 @@ export function ActionNode({ data, selected }: NodeProps<FlowNode>) {
                     : a.recipients?.mode === "contacts"
                       ? `${a.recipients.recordIds?.length ?? 0} contactos`
                       : "una lista"}
+                </>
+              ) : a.type === "validation_result" ? (
+                <>
+                  Validación: <span className="rounded bg-muted px-1">{VALIDATION_RESULT_LABELS[a.validationResult || "confirmada"]}</span>
+                </>
+              ) : a.type === "validation_answer" ? (
+                <>
+                  Respuesta de validación <span className="rounded bg-muted px-1 font-mono">{a.variable || "?"}</span> ={" "}
+                  <span className="rounded bg-muted px-1 font-mono">{a.value || "∅"}</span>
                 </>
               ) : a.type === "add_label" || a.type === "remove_label" ? (
                 <>

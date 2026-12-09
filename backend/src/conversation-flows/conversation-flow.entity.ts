@@ -306,7 +306,10 @@ export type FlowActionType =
   | 'update_contact'
   | 'handoff'
   | 'resolve'
-  | 'send_template';
+  | 'send_template'
+  // Cuentas de reclutamiento: validación telefónica de la encuesta (la del flujo, {{validacion_id}}).
+  | 'validation_result'
+  | 'validation_answer';
 
 /** A quién se envía la plantilla de la acción «Enviar plantilla». */
 export interface FlowTemplateRecipients {
@@ -340,6 +343,8 @@ export interface FlowAction {
   templateVariables?: Record<string, string>;
   /** send_template: destinatarios */
   recipients?: FlowTemplateRecipients;
+  /** validation_result: confirmada | negada | sin_respuesta | numero_invalido | por_llamar (la nota va en `value`) */
+  validationResult?: string;
 }
 
 

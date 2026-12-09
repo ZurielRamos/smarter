@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { VariableInsertContext, type VariableInsertContextValue, type VariableInsertTarget } from "./editorContext";
 import { ExternalLink, FileText, Loader2, Maximize2, Minimize2, Phone, Plus, Trash2, Upload, X } from "lucide-react";
 import { useParams } from "react-router-dom";
+import { useAuth } from "@/context/AuthContext";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { VariableInput, VariableTextarea } from "./VariableField";
@@ -23,6 +24,8 @@ import { usedVariables, type NodeScope, type ScopeNode } from "./flowScope";
 import { optionLabel } from "./conditions";
 import {
   ACTION_LABELS,
+  RECRUITMENT_ACTIONS,
+  VALIDATION_RESULT_LABELS,
   HEADER_ACCEPT,
   HEADER_TYPE_LABELS,
   MAX_ACTION_BUTTONS,
@@ -934,7 +937,13 @@ function ActionFields({
     .map((o) => ({ value: o.key, label: o.label, hint: o.key, group: VARIABLE_GROUP_LABELS[o.group] }));
   const update = (i: number, patch: Partial<FlowAction>) =>
     set({ actions: actions.map((a, idx) => (idx === i ? { ...a, ...patch } : a)) });
-  const typeOptions = Object.entries(ACTION_LABELS).map(([v, l]) => ({ value: v, label: l }));
+  // Las acciones de validación telefónica solo existen en las cuentas de reclutamiento.
+  const { slug } = useParams();
+  const { user } = useAuth();
+  const recruitment = !!user?.tenantRoles.find((tr) => tr.tenant.slug === slug)?.tenant.features?.reclutamiento;
+  const typeOptions = Object.entries(ACTION_LABELS)
+    .filter(([v]) => recruitment || !RECRUITMENT_ACTIONS.has(v as FlowActionType) || actions.some((a) => a.type === v))
+    .map(([v, l]) => ({ value: v, label: l }));
 
   return (
     <div className="space-y-3">
@@ -1000,6 +1009,34 @@ function ActionFields({
                 onChange={(v) => update(i, { value: v })}
               />
               {a.field && <ReplaceToggle keepExisting={a.keepExisting} onChange={(keepExisting) => update(i, { keepExisting })} />}
+            </div>
+          )}
+          {a.type === "validation_result" && (
+            <div className="space-y-2">
+              <FlowSelect
+                compact
+                aria-label="Resultado"
+                value={a.validationResult || "confirmada"}
+                onChange={(v) => update(i, { validationResult: v })}
+                options={Object.entries(VALIDATION_RESULT_LABELS).map(([value, label]) => ({ value, label }))}
+              />
+              <VariableInput aria-label="Nota" value={a.value || ""} onChange={(v) => update(i, { value: v })} placeholder="Nota (opcional), admite {{variables}}" className={cn(inputClass, "py-1.5")} />
+              <p className="text-[11px] text-muted-foreground">Marca la validación de la encuesta que inició este flujo. Según la configuración de la validación, puede cambiar la sugerencia de la encuesta.</p>
+            </div>
+          )}
+          {a.type === "validation_answer" && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  aria-label="Nombre de la respuesta"
+                  value={a.variable || ""}
+                  onChange={(e) => update(i, { variable: e.target.value.replace(/[^\w]/g, "") })}
+                  placeholder="pregunta (p. ej. edad)"
+                  className={cn(inputClass, "py-1.5 font-mono")}
+                />
+                <VariableInput aria-label="Valor" value={a.value || ""} onChange={(v) => update(i, { value: v })} placeholder="{{respuesta}}" className={cn(inputClass, "py-1.5")} />
+              </div>
+              <p className="text-[11px] text-muted-foreground">Guarda la respuesta en la validación de la encuesta (se ve en el detalle de la encuesta).</p>
             </div>
           )}
           {a.type === "send_template" && (

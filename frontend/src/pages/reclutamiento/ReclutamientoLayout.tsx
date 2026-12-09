@@ -1,11 +1,12 @@
 import { Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Gauge, HelpCircle, LayoutTemplate, ShieldCheck, SlidersHorizontal, Table2, Tags, UserPlus } from "lucide-react";
+import { Gauge, HelpCircle, LayoutTemplate, PhoneCall, ShieldCheck, SlidersHorizontal, Table2, Tags, UserPlus } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
 const navItems = [
   { key: "proyecto", path: "proyecto", icon: <SlidersHorizontal className="h-4.5 w-4.5" />, label: "General" },
   { key: "encuestas", path: "encuestas", icon: <Table2 className="h-4.5 w-4.5" />, label: "Encuestas" },
   { key: "calidad", path: "calidad", icon: <ShieldCheck className="h-4.5 w-4.5" />, label: "Calidad" },
+  { key: "validacion", path: "validacion", icon: <PhoneCall className="h-4.5 w-4.5" />, label: "Validación telefónica" },
   { key: "encuestadores", path: "encuestadores", icon: <Gauge className="h-4.5 w-4.5" />, label: "Encuestadores" },
   { key: "segmentos", path: "segmentos", icon: <Tags className="h-4.5 w-4.5" />, label: "Segmentos" },
   { key: "invitar", path: "invitar", icon: <UserPlus className="h-4.5 w-4.5" />, label: "Invitar desde la base central" },

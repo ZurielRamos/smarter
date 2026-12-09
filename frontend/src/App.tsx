@@ -66,6 +66,7 @@ const Segmentos = lazy(() => import("./pages/reclutamiento/Segmentos").then((m) 
 const Invitar = lazy(() => import("./pages/reclutamiento/Invitar").then((m) => ({ default: m.Invitar })));
 const EncuestasProyecto = lazy(() => import("./pages/reclutamiento/EncuestasProyecto").then((m) => ({ default: m.EncuestasProyecto })));
 const Calidad = lazy(() => import("./pages/reclutamiento/Calidad").then((m) => ({ default: m.Calidad })));
+const Validacion = lazy(() => import("./pages/reclutamiento/Validacion").then((m) => ({ default: m.Validacion })));
 const Encuestadores = lazy(() => import("./pages/reclutamiento/Encuestadores").then((m) => ({ default: m.Encuestadores })));
 const PreguntasFrecuentes = lazy(() => import("./pages/reclutamiento/PreguntasFrecuentes").then((m) => ({ default: m.PreguntasFrecuentes })));
 const ProyectoLanding = lazy(() => import("./pages/reclutamiento/landing/LandingEditor").then((m) => ({ default: m.LandingEditor })));
@@ -253,6 +254,7 @@ function App() {
                 <Route path="encuestas" element={<EncuestasProyecto />} />
                 <Route path="encuestadores" element={<Encuestadores />} />
                 <Route path="calidad" element={<Calidad />} />
+                <Route path="validacion" element={<Validacion />} />
                 <Route path="segmentos" element={<Segmentos />} />
                 <Route path="invitar" element={<Invitar />} />
                 <Route path="preguntas" element={<PreguntasFrecuentes />} />

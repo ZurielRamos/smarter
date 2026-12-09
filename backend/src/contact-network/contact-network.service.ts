@@ -5,6 +5,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { returnedRows } from '../survey-sync/pg-returning';
 import { RecordsService } from '../records/records.service';
 import { CONTRACT_TYPE_LABELS, MEMBER_STATUS_LABELS, RECRUITMENT_FIELDS } from '../reclutamiento/recruitment-contact-fields';
+import { NOT_RESPONDENT_SQL, RESPONDENT_FLAG } from '../reclutamiento/validation/validation.constants';
 
 /** Campos de la persona que se comparten entre la base central y las cuentas proyecto. */
 export const PERSONAL_FIELDS = [
@@ -238,6 +239,8 @@ export class ContactNetworkService implements OnModuleInit {
       BEGIN
         IF current_setting('smarter.contact_sync', true) = 'on' THEN RETURN NEW; END IF;
         IF NEW.tenant_id IS NULL THEN RETURN NEW; END IF;
+        -- Encuestados de la validación telefónica: no son personas de la red.
+        IF coalesce(NEW.custom_data ->> '${RESPONDENT_FLAG}', '') = 'true' THEN RETURN NEW; END IF;
         IF TG_OP = 'UPDATE' AND NOT (${changed} OR NEW.master_record_id IS DISTINCT FROM OLD.master_record_id OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at
              OR (NEW.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}') IS DISTINCT FROM (OLD.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}')) THEN
           RETURN NEW;
@@ -301,8 +304,10 @@ export class ContactNetworkService implements OnModuleInit {
         IF t_org AND NOT (coalesce(NEW.custom_data, '{}'::jsonb) ? '${CONTRACT_FIELDS.signed}') THEN
           NEW.custom_data := coalesce(NEW.custom_data, '{}'::jsonb) || '{"${CONTRACT_FIELDS.signed}": false}'::jsonb;
         END IF;
-        -- Cuenta reclutadora: todo contacto arranca como invitado hasta que Survey o un contrato digan otra cosa.
-        IF t_rec AND NOT t_org AND coalesce(NEW.custom_data ->> '${RECRUITMENT_FIELDS.status}', '') = '' THEN
+        -- Cuenta reclutadora: todo contacto arranca como invitado hasta que Survey o un contrato digan otra cosa
+        -- (menos los encuestados de la validación telefónica).
+        IF t_rec AND NOT t_org AND coalesce(NEW.custom_data ->> '${RECRUITMENT_FIELDS.status}', '') = ''
+           AND coalesce(NEW.custom_data ->> '${RESPONDENT_FLAG}', '') <> 'true' THEN
           NEW.custom_data := coalesce(NEW.custom_data, '{}'::jsonb) || '{"${RECRUITMENT_FIELDS.status}": "${MEMBER_STATUS_LABELS.invited}"}'::jsonb;
         END IF;
         RETURN NEW;
@@ -757,8 +762,8 @@ export class ContactNetworkService implements OnModuleInit {
       // Contactos que ya existen en la cuenta: ligados a la persona o con su misma cédula.
       const keys = masters.map((m) => documentKey(m.document_number)).filter((k): k is string => !!k);
       const existing: { id: string; master_record_id: string | null; key: string }[] = await em.query(
-        `SELECT id, master_record_id, ${DOC_KEY_SQL('document_number')} AS key FROM clients
-          WHERE tenant_id = $1 AND deleted_at IS NULL AND (master_record_id = ANY($2::uuid[]) OR ${DOC_KEY_SQL('document_number')} = ANY($3::text[]))`,
+        `SELECT id, master_record_id, ${DOC_KEY_SQL('document_number')} AS key FROM clients c
+          WHERE tenant_id = $1 AND deleted_at IS NULL AND ${NOT_RESPONDENT_SQL('c')} AND (master_record_id = ANY($2::uuid[]) OR ${DOC_KEY_SQL('document_number')} = ANY($3::text[]))`,
         [tenantId, masters.map((m) => m.id), keys],
       );
       const byMaster = new Map(existing.filter((e) => e.master_record_id).map((e) => [e.master_record_id!, e.id]));
@@ -774,8 +779,8 @@ export class ContactNetworkService implements OnModuleInit {
       const byPhone = new Map<string, { id: string; key: string | null; master: string | null }[]>();
       if (masterPhones.size) {
         const candidates: { id: string; phone: string; country_code: string | null; key: string; master_record_id: string | null }[] = await em.query(
-          `SELECT id, phone, country_code, ${DOC_KEY_SQL('document_number')} AS key, master_record_id FROM clients
-            WHERE tenant_id = $1 AND deleted_at IS NULL AND ${PHONE_TAIL_SQL('phone')} = ANY($2::text[]) ORDER BY created_at`,
+          `SELECT id, phone, country_code, ${DOC_KEY_SQL('document_number')} AS key, master_record_id FROM clients c
+            WHERE tenant_id = $1 AND deleted_at IS NULL AND ${NOT_RESPONDENT_SQL('c')} AND ${PHONE_TAIL_SQL('phone')} = ANY($2::text[]) ORDER BY created_at`,
           [tenantId, [...new Set([...masterPhones.values()].map(phoneTail))]],
         );
         for (const c of candidates) {

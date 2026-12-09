@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Bookmark, Check, ChevronLeft, Crosshair, ChevronRight, Loader2, RefreshCw, Search, Settings2, Sheet, ShieldCheck, Undo2, X } from "lucide-react";
+import { AlertTriangle, Bookmark, Check, ChevronLeft, Crosshair, ChevronRight, Loader2, RefreshCw, Search, Send, Settings2, Sheet, ShieldCheck, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 import { DropdownSelect } from "@/components/ui/dropdown-select";
-import { SOURCE_LABELS, qualityApi, quotasApi, type Quota, type QuotaState, type QualitySuggestion, type ResponseSource, type ReviewEstado, type Worklist, type WorklistFilter, type WorklistRow } from "@/services/reclutamiento";
+import { SOURCE_LABELS, qualityApi, quotasApi, validationApi, type ValidationStatus, type Quota, type QuotaState, type QualitySuggestion, type ResponseSource, type ReviewEstado, type Worklist, type WorklistFilter, type WorklistRow } from "@/services/reclutamiento";
 import { SectionHeader } from "./SectionHeader";
 import { OUTCOME, REVIEW, SEVERITY_LABEL, SUGGESTION, apiError } from "./qualityUi";
 import { EncuestaContextMenu } from "./EncuestaContextMenu";
 import { ReubicarEncuestaModal } from "./ReubicarEncuestaModal";
+import { ValidationChip, ValidationResultModal, ValidationSection } from "./ValidationPanel";
+import { VALIDATION, VALIDATION_ORDER } from "./validationUi";
 import { useTenantId } from "./useTenantId";
 
 const ago = (d: string | null) => {
@@ -17,7 +19,7 @@ const ago = (d: string | null) => {
   const min = Math.round((Date.now() - new Date(d).getTime()) / 60000);
   return min < 1 ? "hace menos de un minuto" : min < 60 ? `hace ${min} min` : new Date(d).toLocaleString("es-CO");
 };
-const FILTER_KEYS = ["source", "suggestion", "criterionId", "outcome", "review", "quotaId", "quotaState", "cedula", "q"] as const;
+const FILTER_KEYS = ["source", "suggestion", "criterionId", "outcome", "review", "quotaId", "quotaState", "cedula", "q", "validation"] as const;
 const QUOTA_STATE: Record<QuotaState, { label: string; cls: string }> = {
   cuenta: { label: "Cuenta", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300" },
   sobrecuota: { label: "Sobrecuota", cls: "bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300" },
@@ -51,6 +53,9 @@ export function EncuestasProyecto() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<WorklistRow | null>(null);
   const [relocating, setRelocating] = useState<WorklistRow | null>(null);
+  /** Validación: registrar resultado de una encuesta y envío (con confirmación: cada plantilla cuesta). */
+  const [registering, setRegistering] = useState<WorklistRow | null>(null);
+  const [sending, setSending] = useState<{ rowIds?: string[]; filter?: WorklistFilter; retry?: boolean; count: number } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [bulk, setBulk] = useState<{ estado: ReviewEstado | null; scope: "selected" | "filter" } | null>(null);
@@ -145,6 +150,16 @@ export function EncuestasProyecto() {
       await load();
     } catch (e) {
       toast.error(apiError(e, "No se pudo guardar la revisión"));
+    }
+  };
+  const sendValidation = async (body: { rowIds?: string[]; filter?: WorklistFilter; retry?: boolean }) => {
+    try {
+      const r = await validationApi.enqueue(tenantId, body);
+      toast.success(`${r.queued.toLocaleString("es-CO")} en cola de validación${r.skipped ? ` · ${r.skipped.toLocaleString("es-CO")} ya tenían validación` : ""}`);
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      toast.error(apiError(e, "No se pudo enviar a validación"));
     }
   };
   const saveViews = (v: SavedView[]) => {
@@ -264,6 +279,17 @@ export function EncuestasProyecto() {
                 {label}: {n.toLocaleString("es-CO")}
               </button>
             ))}
+            {Object.keys(c.validation ?? {}).length > 0 && <span className="ml-3 text-muted-foreground">Validación:</span>}
+            {VALIDATION_ORDER.filter((k) => c.validation?.[k]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setFilter({ validation: filter.validation === k ? undefined : k })}
+                className={`rounded-full px-2.5 py-1 font-medium ${VALIDATION[k].cls} ${filter.validation === k ? "ring-2 ring-current" : ""}`}
+              >
+                {VALIDATION[k].label}: {c.validation![k].toLocaleString("es-CO")}
+              </button>
+            ))}
           </div>
           {data.criteria.length === 0 && (
             <p className="border-b border-border bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
@@ -316,6 +342,13 @@ export function EncuestasProyecto() {
                 />
               </div>
             )}
+            <div className="w-48">
+              <DropdownSelect
+                value={filter.validation ?? ""}
+                onChange={(v) => setFilter({ validation: v || undefined })}
+                options={[{ value: "", label: "Cualquier validación" }, { value: "ninguna", label: "Sin validación" }, ...VALIDATION_ORDER.map((k) => ({ value: k, label: VALIDATION[k].label }))]}
+              />
+            </div>
             <div className="relative w-64">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input className={`${inputClass} py-1.5 pl-8 text-xs`} placeholder="Buscar en todas las columnas" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -393,6 +426,9 @@ export function EncuestasProyecto() {
                 <>
                   <b className="text-foreground">{selected.size} seleccionada{selected.size === 1 ? "" : "s"}</b>
                   <BulkButtons onPick={(estado) => setBulk({ estado, scope: "selected" })} />
+                  <button type="button" className={secondaryButton} onClick={() => setSending({ rowIds: [...selected], count: selected.size })}>
+                    <Send className="h-3.5 w-3.5" /> Enviar a validación
+                  </button>
                   <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setSelected(new Set())}>
                     Deseleccionar
                   </button>
@@ -401,6 +437,9 @@ export function EncuestasProyecto() {
                 <>
                   <span className="text-foreground">Aplicar a las {data.total.toLocaleString("es-CO")} encuestas filtradas:</span>
                   <BulkButtons onPick={(estado) => setBulk({ estado, scope: "filter" })} />
+                  <button type="button" className={secondaryButton} onClick={() => setSending({ filter, count: data.total })}>
+                    <Send className="h-3.5 w-3.5" /> Enviar a validación
+                  </button>
                 </>
               )}
             </div>
@@ -425,7 +464,7 @@ export function EncuestasProyecto() {
                           }}
                         />
                       </th>
-                      {["Encuesta", "Sugerido", "Revisión", "Criterios", ...(quotas.length ? ["Segmentos"] : []), "Fecha", "Encuestador", "Municipio", "Estrato"].map((h) => (
+                      {["Encuesta", "Sugerido", "Revisión", "Validación", "Criterios", ...(quotas.length ? ["Segmentos"] : []), "Fecha", "Encuestador", "Municipio", "Estrato"].map((h) => (
                         <th key={h} className="border-b border-r border-border px-2 py-1.5 text-left font-medium text-foreground">
                           {h}
                         </th>
@@ -469,6 +508,9 @@ export function EncuestasProyecto() {
                           </td>
                           <td className={cell}>
                             {r.review ? <span className={`rounded-full px-2 py-0.5 font-medium ${REVIEW[r.review.estado].cls}`}>{REVIEW[r.review.estado].label}</span> : <span className="text-muted-foreground">Pendiente</span>}
+                          </td>
+                          <td className={cell} title={r.validation?.note ?? undefined}>
+                            {r.validation ? <ValidationChip status={r.validation.status as ValidationStatus} /> : <span className="text-muted-foreground">—</span>}
                           </td>
                           <td className={cell}>
                             <span className="flex gap-1">
@@ -541,11 +583,25 @@ export function EncuestasProyecto() {
                   toggleSelect: (id) => toggle(id),
                   openContact: (contactId) => navigate(`/${slug}/clients/${contactId}`),
                   relocate: (r) => setRelocating(r),
+                  sendValidation: (rowIds) => setSending({ rowIds, count: rowIds.length }),
+                  registerValidation: (r) => setRegistering(r),
                 }}
               />
             )}
             {open && (
-              <DetailPanel row={open} data={data} quotas={quotas} onClose={() => setOpen(null)} onReview={(estado, note) => review({ rowIds: [open.id], estado, note })} onRelocate={() => setRelocating(open)} />
+              <DetailPanel row={open} data={data} quotas={quotas} onClose={() => setOpen(null)} onReview={(estado, note) => review({ rowIds: [open.id], estado, note })} onRelocate={() => setRelocating(open)} validation={<ValidationSection tenantId={tenantId} row={open} onChanged={load} onRegister={() => setRegistering(open)} onSend={(retry) => setSending({ rowIds: [open.id], retry, count: 1 })} />} />
+            )}
+            {registering && (
+              <ValidationResultModal
+                tenantId={tenantId}
+                row={registering}
+                title={ref(registering)}
+                onClose={() => setRegistering(null)}
+                onSaved={() => {
+                  setRegistering(null);
+                  load();
+                }}
+              />
             )}
             {relocating && (
               <ReubicarEncuestaModal
@@ -576,6 +632,19 @@ export function EncuestasProyecto() {
           </div>
         </>
       )}
+      <ConfirmModal
+        open={!!sending}
+        onClose={() => setSending(null)}
+        onConfirm={async () => {
+          const b = sending!;
+          setSending(null);
+          await sendValidation({ rowIds: b.rowIds, filter: b.filter, retry: b.retry });
+        }}
+        title={sending?.retry ? "Reintentar la validación" : "Enviar a validación telefónica"}
+        description={`${sending?.count === 1 ? "La encuesta entra" : `${(sending?.count ?? 0).toLocaleString("es-CO")} encuestas entran`} a la cola de validación: se envía la plantilla de WhatsApp en el horario configurado (cada envío tiene costo) o pasan a la lista de llamadas. Las que ya tienen validación no se tocan.`}
+        confirmLabel="Enviar a validación"
+        variant="warning"
+      />
       <ConfirmModal
         open={!!bulk}
         onClose={() => setBulk(null)}
@@ -640,6 +709,7 @@ function DetailPanel({
   onClose,
   onReview,
   onRelocate,
+  validation,
 }: {
   row: WorklistRow;
   data: Worklist;
@@ -647,6 +717,7 @@ function DetailPanel({
   onClose: () => void;
   onReview: (estado: ReviewEstado | null, note?: string) => Promise<void>;
   onRelocate: () => void;
+  validation: ReactNode;
 }) {
   const [note, setNote] = useState(row.review?.note ?? "");
   const [saving, setSaving] = useState(false);
@@ -721,6 +792,7 @@ function DetailPanel({
             </ul>
           </section>
         )}
+        {validation}
         <section>
           <h4 className="mb-1.5 font-semibold text-foreground">Encuestador</h4>
           {!row.surveyor ? (

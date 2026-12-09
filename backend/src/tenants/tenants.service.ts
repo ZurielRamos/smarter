@@ -66,7 +66,7 @@ const SYSTEM_FIELDS = [
   })),
 ];
 
-import { ENSURE_RECRUITMENT_FIELDS_SQL, recruitmentFieldsParam } from '../reclutamiento/recruitment-contact-fields';
+import { ENSURE_RECRUITMENT_FIELDS_SQL, ENSURE_RECRUITMENT_OPTIONS_SQL, RESPONDENT_STATUS_LABEL, recruitmentFieldsParam } from '../reclutamiento/recruitment-contact-fields';
 @Injectable()
 export class TenantsService implements OnModuleInit {
   private readonly logger = new Logger(TenantsService.name);
@@ -139,6 +139,7 @@ export class TenantsService implements OnModuleInit {
   /** Campos de contacto de Reclutamiento (estado en el proyecto, tipo y fecha de contrato) en las cuentas con el módulo. */
   async ensureRecruitmentFields(tenantId?: string) {
     await this.customFieldRepo.query(ENSURE_RECRUITMENT_FIELDS_SQL, [tenantId ?? null, recruitmentFieldsParam()]);
+    await this.customFieldRepo.query(ENSURE_RECRUITMENT_OPTIONS_SQL, [tenantId ?? null, RESPONDENT_STATUS_LABEL]);
   }
 
   async findOne(id: string): Promise<Tenant> {

@@ -58,6 +58,21 @@ suite('Red de contactos (PostgreSQL)', () => {
     await ds.query('DELETE FROM clients');
   });
 
+  it('los encuestados de la validación telefónica nunca van a la base central ni se ligan con una persona de la red', async () => {
+    const resp = await mk(P1, { firstName: 'Encuestado', documentNumber: '555', phone: '3009990000', customData: { validacion_encuestado: true, estado_proyecto: 'Encuestado (validación)' } } as any);
+    expect(await queued()).toBe(0);
+    await ds.query(`UPDATE clients SET email = 'e@x.co' WHERE id = $1`, [resp.id]);
+    expect(await queued()).toBe(0);
+    expect((await get(resp.id)).customData).toMatchObject({ estado_proyecto: 'Encuestado (validación)' }); // no queda «Invitado»
+    // Una persona de la red con la misma cédula y teléfono llega al proyecto: no se liga al encuestado.
+    const master = await mk(ORG, { firstName: 'Persona', documentNumber: '555', phone: '3009990000' });
+    await ds.query(`INSERT INTO project_members (organization_tenant_id, master_record_id, project_tenant_id, status) VALUES ($1, $2, $3, 'invited')`, [ORG.id, master.id, P1.id]);
+    await net.materializeProject(P1.id);
+    const [m] = await members();
+    expect(m.project_record_id).toBeTruthy();
+    expect(m.project_record_id).not.toBe(resp.id);
+    expect((await get(resp.id)).masterRecordId).toBeNull();
+  });
   it('normaliza la cédula', () => {
     expect(documentKey(' 1.032.456-789 ')).toBe('1032456789');
     expect(documentKey('ab-12')).toBe('AB12');

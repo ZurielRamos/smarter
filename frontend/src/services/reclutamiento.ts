@@ -228,6 +228,8 @@ export interface WorklistFilter {
   quotaState?: string;
   cedula?: string;
   q?: string;
+  /** Estado de la validación telefónica, o «ninguna». */
+  validation?: string;
 }
 export interface WorklistRow {
   id: string;
@@ -242,6 +244,8 @@ export interface WorklistRow {
   lat: string | null;
   lng: string | null;
   /** Ubicación reasignada a mano (lat/lng ya son las nuevas); null si son las de la fuente. */
+  /** Validación telefónica de la encuesta (null si no tiene). */
+  validation?: RowValidation | null;
   relocated?: { originalLat: string | null; originalLng: string | null; reference: string | null; by: string | null; at: string } | null;
   geo: { match: string; distanciaM: number | null; municipio: string | null; comuna: string | null; estrato: number | null; estratoPct: number | null; manzana: string | null; hogares: number | null } | null;
   outcomes: Record<string, { outcome: QualityOutcome; detail: string }>;
@@ -258,7 +262,7 @@ export interface Worklist {
   sources: ResponseSourceInfo[];
   fields: ResponseField[];
   criteria: { id: string; type: string; label: string; severity: QualitySeverity }[];
-  counts: { suggestion: Record<QualitySuggestion, number>; review: { pendiente: number; aprobada: number; anulada: number }; source: Record<ResponseSource, number> };
+  counts: { suggestion: Record<QualitySuggestion, number>; review: { pendiente: number; aprobada: number; anulada: number }; source: Record<ResponseSource, number>; validation?: Record<string, number> };
   /** Cifras de las encuestas que cumplen el filtro. */
   filtered: { suggestion: Record<QualitySuggestion, number>; review: { pendiente: number; aprobada: number; anulada: number } };
   evaluatedAt: string | null;
@@ -400,7 +404,7 @@ export const qualityApi = {
   review: async (tenantId: string, body: { rowIds?: string[]; filter?: WorklistFilter; estado: ReviewEstado | null; note?: string }) =>
     (await api.post<{ updated: number }>(`/reclutamiento/${tenantId}/responses/review`, body)).data,
   setLocation: async (tenantId: string, rowId: string, body: { lat: number; lng: number; reference?: string }) =>
-    (await api.put<{ ok: boolean; lat: number; lng: number }>(`/reclutamiento/${tenantId}/responses/${rowId}/location`, body)).data,
+    (await api.put<{ ok: boolean; lat: number; lng: number; evaluation: { suggestion: QualitySuggestion; fallas: number; alertas: number } | null }>(`/reclutamiento/${tenantId}/responses/${rowId}/location`, body)).data,
   clearLocation: async (tenantId: string, rowId: string) => (await api.delete<{ ok: boolean }>(`/reclutamiento/${tenantId}/responses/${rowId}/location`)).data,
   locationContext: async (tenantId: string, rowId: string, field: string) =>
     (
@@ -512,4 +516,54 @@ export const reclutamientoApi = {
     form.append("file", file);
     return (await api.post<{ url: string }>(`/reclutamiento/${tenantId}/project/landing/images/${slot}`, form)).data.url;
   },
+};
+
+// ── Validación telefónica ──
+export type ValidationStatus = "pendiente" | "enviada" | "por_llamar" | "confirmada" | "negada" | "sin_respuesta" | "numero_invalido" | "error";
+export type ValidationResult = "confirmada" | "negada" | "sin_respuesta" | "numero_invalido";
+export type ValidationChannels = "whatsapp_llamada" | "whatsapp" | "llamada";
+export type ValidationSelectionMode = "manual" | "todas" | "muestra" | "filtro";
+export interface RowValidation {
+  status: ValidationStatus;
+  channel: string | null;
+  attempts: number;
+  sentAt: string | null;
+  answeredAt: string | null;
+  by: string | null;
+  source: string | null;
+  note: string | null;
+  phone: string | null;
+  conversationId: string | null;
+}
+export interface ValidationConfig {
+  projectId: string;
+  enabled: boolean;
+  phoneField: Partial<Record<ResponseSource, string>>;
+  nameField: Partial<Record<ResponseSource, string>>;
+  channels: ValidationChannels;
+  inboxId: string | null;
+  template: { name: string; language: string; category?: string; components?: any[] } | null;
+  templateVariables: Record<string, string>;
+  flowId: string | null;
+  selection: { mode: ValidationSelectionMode; pct?: number; filter?: WorklistFilter; since?: string };
+  waitHours: number;
+  maxAttempts: number;
+  schedule: { from: string; to: string; days: number[] };
+  effects: Partial<Record<ValidationResult, QualitySuggestion | null>>;
+  lastError: string | null;
+  variables: { key: string; label: string }[];
+}
+export interface ValidationDetail {
+  validation: (RowValidation & { rowId: string; answers: Record<string, string>; resultSource: string | null; resultByName: string | null; createdAt: string }) | null;
+  events: { id: string; type: string; detail: string | null; byName: string | null; at: string }[];
+}
+export const validationApi = {
+  config: async (tenantId: string) => (await api.get<ValidationConfig>(`/reclutamiento/${tenantId}/validation/config`)).data,
+  saveConfig: async (tenantId: string, body: Partial<ValidationConfig>) => (await api.put<ValidationConfig>(`/reclutamiento/${tenantId}/validation/config`, body)).data,
+  enqueue: async (tenantId: string, body: { rowIds?: string[]; filter?: WorklistFilter; retry?: boolean }) =>
+    (await api.post<{ queued: number; skipped: number }>(`/reclutamiento/${tenantId}/validation/enqueue`, body)).data,
+  detail: async (tenantId: string, rowId: string) => (await api.get<ValidationDetail>(`/reclutamiento/${tenantId}/validation/${rowId}`)).data,
+  setResult: async (tenantId: string, rowId: string, body: { status: ValidationStatus; note?: string; channel?: "llamada" | "whatsapp" }) =>
+    (await api.post<{ ok: boolean; status: ValidationStatus; evaluation: { suggestion: QualitySuggestion } | null }>(`/reclutamiento/${tenantId}/validation/${rowId}/result`, body)).data,
+  remove: async (tenantId: string, rowId: string) => (await api.delete<{ ok: boolean }>(`/reclutamiento/${tenantId}/validation/${rowId}`)).data,
 };

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Ban, Check, ClipboardCopy, Crosshair, Eye, Filter, MapPin, Search, SquareCheck, Undo2, User, X } from "lucide-react";
+import { Ban, Check, ClipboardCopy, Crosshair, Eye, Filter, MapPin, PhoneCall, Search, Send, SquareCheck, Undo2, User, X } from "lucide-react";
 import type { Quota, Worklist, WorklistRow } from "@/services/reclutamiento";
 import { OUTCOME, SUGGESTION } from "./qualityUi";
+import { VALIDATION } from "./validationUi";
 
 export interface MenuAction {
   /** Filtros que se agregan a los actuales (página 1). */
@@ -13,6 +14,9 @@ export interface MenuAction {
   openContact: (contactId: string) => void;
   /** Reasignar a mano la ubicación (modal con mapa). */
   relocate: (r: WorklistRow) => void;
+  /** Validación telefónica: enviar (una o las seleccionadas) y registrar el resultado. */
+  sendValidation: (rowIds: string[]) => void;
+  registerValidation: (r: WorklistRow) => void;
 }
 
 /**
@@ -113,6 +117,7 @@ export function EncuestaContextMenu({
             onClick={run(() => actions.filter({ criterionId: k.id, outcome: row.outcomes[k.id].outcome }))}
           />
         ))}
+        {row.validation && <Item icon={<Filter />} label={`Validación: ${VALIDATION[row.validation.status as keyof typeof VALIDATION]?.label ?? row.validation.status}`} onClick={run(() => actions.filter({ validation: row.validation!.status }))} />}
         {data.sources.length > 1 && <Item icon={<Filter />} label={`Fuente: ${row.source === "hoja" ? "Hoja de Google" : "Cuestionario"}`} onClick={run(() => actions.filter({ source: row.source }))} />}
         {cell?.value && <Item icon={<Search />} label={`Buscar «${cell.value.slice(0, 40)}»`} hint={cell.label} onClick={run(() => actions.filter({ q: cell.value.slice(0, 100) }))} />}
         {hasFilter && <Item icon={<X />} label="Quitar filtros" onClick={run(actions.clearFilters)} />}
@@ -121,6 +126,10 @@ export function EncuestaContextMenu({
         <Item icon={<Check className="text-emerald-600" />} label="Aprobar" onClick={run(() => actions.review(ids, "aprobada"))} />
         <Item icon={<Ban className="text-red-600" />} label="Anular" onClick={run(() => actions.review(ids, "anulada"))} />
         {(many || row.review) && <Item icon={<Undo2 />} label="Quitar revisión" onClick={run(() => actions.review(ids, null))} />}
+      </Group>
+      <Group title={many ? `Validación de las ${ids.length} seleccionadas` : "Validación telefónica"}>
+        {(many || !row.validation) && <Item icon={<Send />} label="Enviar a validación" onClick={run(() => actions.sendValidation(ids))} />}
+        {!many && <Item icon={<PhoneCall />} label={row.validation ? "Registrar resultado" : "Registrar llamada"} onClick={run(() => actions.registerValidation(row))} />}
       </Group>
       <Group title="Encuesta">
         <Item icon={<Eye />} label="Ver detalle" onClick={run(() => actions.open(row))} />

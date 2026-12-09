@@ -54,6 +54,8 @@ export interface WorklistFilter {
   /** Cédula del encuestador (solo dígitos se comparan). */
   cedula?: string;
   q?: string;
+  /** Validación telefónica: su estado, o «ninguna». */
+  validation?: string;
 }
 
 const SEVERITIES: QualitySeverity[] = ['bloqueante', 'alerta', 'informativo'];
@@ -134,6 +136,22 @@ function daneValue(geo: ManzanaLookup | null, key: string): string | number | nu
       return null;
   }
 }
+/** Validación telefónica de la encuesta (columnas `val_*` de la consulta), o null. */
+const validationOf = (r: any) =>
+  r.val_status
+    ? {
+        status: r.val_status as string,
+        channel: (r.val_channel ?? null) as string | null,
+        attempts: Number(r.val_attempts ?? 0),
+        sentAt: (r.val_sent_at ?? null) as Date | null,
+        answeredAt: (r.val_answered_at ?? null) as Date | null,
+        by: (r.val_by ?? null) as string | null,
+        source: (r.val_source ?? null) as string | null,
+        note: (r.val_note ?? null) as string | null,
+        phone: (r.val_phone ?? null) as string | null,
+        conversationId: (r.val_conversation ?? null) as string | null,
+      }
+    : null;
 /** Ubicación reasignada a mano (columnas `loc_*` de la consulta), o null. */
 const relocated = (r: any) =>
   r.loc_lat == null
@@ -382,29 +400,7 @@ export class QualityService {
       if (!cfg) return 0;
       const active = (await this.criteria.find({ where: { projectId: project.id, enabled: true }, order: { sortOrder: 'ASC' } })).filter((c) => CRITERIA_BY_TYPE.has(c.type));
       const mappings = this.mappings(cfg.mapping);
-      const raw: { id: string; source: ResponseSource; row_number: number | null; values: Record<string, string> }[] = await this.ds.query(
-        `SELECT id, source, row_number, "values" FROM recruitment_responses WHERE project_id = $1 AND removed_at IS NULL ORDER BY source, row_number NULLS LAST, "values" ->> 'sys:fecha', id`,
-        [project.id],
-      );
-      // Ubicaciones reasignadas a mano: reemplazan las de la fuente (y su precisión de GPS ya no aplica).
-      const moved = new Map<string, { lat: number; lng: number }>(
-        (await this.ds.query(`SELECT row_id, lat, lng FROM recruitment_response_locations WHERE project_id = $1`, [project.id])).map((l: any) => [l.row_id, { lat: Number(l.lat), lng: Number(l.lng) }]),
-      );
-      const rows: EvalRow[] = raw.map((r, i) => {
-        const m = mappings[r.source] ?? {};
-        const f = Object.fromEntries(MAPPING_FIELDS.filter((k) => m[k]).map((k) => [k, r.values[m[k] as string] ?? ''])) as EvalRow['f'];
-        const mv = moved.get(r.id);
-        if (mv) {
-          f.lat = String(mv.lat);
-          f.lng = String(mv.lng);
-          f.accuracy = '';
-        }
-        const lat = num(f.lat);
-        const lng = num(f.lng);
-        const validCoords =
-          lat !== null && lng !== null && lat >= COLOMBIA.minLat && lat <= COLOMBIA.maxLat && lng >= COLOMBIA.minLng && lng <= COLOMBIA.maxLng && !(lat === 0 && lng === 0);
-        return { id: r.id, source: r.source, rowNumber: r.row_number ?? i + 1, values: r.values, f, lat, lng, accuracy: num(f.accuracy), validCoords, geo: null };
-      });
+      const rows = await this.evalRows(project.id, mappings);
       const radius = Math.max(50, ...active.filter((c) => c.type === 'geo_cobertura').map((c) => Number(c.params.maxM ?? 50)));
       await this.attachGeo(project.id, rows, radius);
       if (active.some((c) => c.type === 'encuestador_registrado')) {
@@ -421,7 +417,7 @@ export class QualityService {
           [JSON.stringify(meta.slice(i, i + 1000))],
         );
       }
-      const scored = this.score(rows, active, mappings);
+      const scored = await this.applyValidation(project.id, this.score(rows, active, mappings));
       const quotas = await this.quotaStates(project.id, rows, scored, cfg.quotaCount ?? 'valida');
       const results = scored.map((r) => ({ ...r, quotas: quotas.get(r.row_id) ?? {} }));
       for (let i = 0; i < results.length; i += 1000) {
@@ -449,6 +445,74 @@ export class QualityService {
     }
   }
 
+  /** Encuestas del proyecto listas para evaluar (con los datos de la calidad y la ubicación reasignada, si tiene). */
+  private async evalRows(projectId: string, mappings: QualityMappings): Promise<EvalRow[]> {
+    const raw: { id: string; source: ResponseSource; row_number: number | null; values: Record<string, string> }[] = await this.ds.query(
+      `SELECT id, source, row_number, "values" FROM recruitment_responses WHERE project_id = $1 AND removed_at IS NULL ORDER BY source, row_number NULLS LAST, "values" ->> 'sys:fecha', id`,
+      [projectId],
+    );
+    // Ubicaciones reasignadas a mano: reemplazan las de la fuente (y su precisión de GPS ya no aplica).
+    const moved = new Map<string, { lat: number; lng: number }>(
+      (await this.ds.query(`SELECT row_id, lat, lng FROM recruitment_response_locations WHERE project_id = $1`, [projectId])).map((l: any) => [l.row_id, { lat: Number(l.lat), lng: Number(l.lng) }]),
+    );
+    const rows: EvalRow[] = raw.map((r, i) => {
+      const m = mappings[r.source] ?? {};
+      const f = Object.fromEntries(MAPPING_FIELDS.filter((k) => m[k]).map((k) => [k, r.values[m[k] as string] ?? ''])) as EvalRow['f'];
+      const mv = moved.get(r.id);
+      if (mv) {
+        f.lat = String(mv.lat);
+        f.lng = String(mv.lng);
+        f.accuracy = '';
+      }
+      const lat = num(f.lat);
+      const lng = num(f.lng);
+      const validCoords =
+        lat !== null && lng !== null && lat >= COLOMBIA.minLat && lat <= COLOMBIA.maxLat && lng >= COLOMBIA.minLng && lng <= COLOMBIA.maxLng && !(lat === 0 && lng === 0);
+      return { id: r.id, source: r.source, rowNumber: r.row_number ?? i + 1, values: r.values, f, lat, lng, accuracy: num(f.accuracy), validCoords, geo: null };
+    });
+    return rows;
+  }
+
+  /**
+   * Reevalúa una sola encuesta (p. ej. al reasignar su ubicación). Sus criterios se calculan con el resto de encuestas
+   * como contexto (saturación, coordenadas repetidas, tiempo entre encuestas), pero solo se guarda su resultado; para
+   * su estado en los segmentos, las demás conservan su sugerencia guardada.
+   */
+  async evaluateOne(tenantId: string, rowId: string) {
+    const project = await this.project(tenantId);
+    const cfg = await this.configs.findOne({ where: { projectId: project.id } });
+    if (!cfg) return null;
+    // Una evaluación completa en curso pudo leer la ubicación anterior: que vuelva a correr al terminar.
+    if (this.running.has(project.id)) this.again.add(project.id);
+    const active = (await this.criteria.find({ where: { projectId: project.id, enabled: true }, order: { sortOrder: 'ASC' } })).filter((c) => CRITERIA_BY_TYPE.has(c.type));
+    const mappings = this.mappings(cfg.mapping);
+    const rows = await this.evalRows(project.id, mappings);
+    const target = rows.find((r) => r.id === rowId);
+    if (!target) throw new NotFoundException('Encuesta no encontrada');
+    const radius = Math.max(50, ...active.filter((c) => c.type === 'geo_cobertura').map((c) => Number(c.params.maxM ?? 50)));
+    await this.attachGeo(project.id, rows, radius);
+    if (active.some((c) => c.type === 'encuestador_registrado')) {
+      target.surveyor = (await this.surveyors(project, [target.f.encuestador])).get(cedulaKey(target.f.encuestador)) ?? null;
+    }
+    const scored = this.score(rows, active, mappings);
+    const [mine] = await this.applyValidation(project.id, [scored.find((r) => r.row_id === rowId)!], rowId);
+    const saved = new Map<string, QualitySuggestion>(
+      (await this.ds.query(`SELECT row_id, suggestion FROM recruitment_quality_results WHERE project_id = $1`, [project.id])).map((r: any) => [r.row_id, r.suggestion]),
+    );
+    const forQuotas = scored.map((r) => (r.row_id === rowId ? mine : { ...r, suggestion: saved.get(r.row_id) ?? r.suggestion }));
+    const quotas = (await this.quotaStates(project.id, rows, forQuotas, cfg.quotaCount ?? 'valida')).get(rowId) ?? {};
+    const result = { ...mine, quotas };
+    await this.ds.query(
+      `INSERT INTO recruitment_quality_results (row_id, project_id, outcomes, suggestion, localizacion, fallas, alertas, quotas, evaluated_at)
+       SELECT v.row_id, $1, v.outcomes, v.suggestion, v.localizacion, v.fallas, v.alertas, v.quotas, now()
+         FROM jsonb_to_recordset($2::jsonb) AS v(row_id uuid, outcomes jsonb, suggestion text, localizacion text, fallas int, alertas int, quotas jsonb)
+       ON CONFLICT (row_id) DO UPDATE SET outcomes = EXCLUDED.outcomes, suggestion = EXCLUDED.suggestion, localizacion = EXCLUDED.localizacion,
+         fallas = EXCLUDED.fallas, alertas = EXCLUDED.alertas, quotas = EXCLUDED.quotas, evaluated_at = now()`,
+      [project.id, JSON.stringify([result])],
+    );
+    return { suggestion: result.suggestion, fallas: result.fallas, alertas: result.alertas };
+  }
+
   /**
    * Encuestas de la hoja con sus marcas de calidad y el estado del revisor, filtradas y paginadas. Es la lista de
    * trabajo de la sección Encuestas.
@@ -469,12 +533,15 @@ export class QualityService {
     const rows: any[] = await this.ds.query(
       `SELECT s.id, s.source, s.source_key, s.row_number, s."values", r.quotas, r.outcomes, r.suggestion, r.fallas, r.alertas, g.lookup,
               v.estado AS review_estado, v.note AS review_note, v.reviewed_by_name, v.reviewed_at,
-              l.lat AS loc_lat, l.lng AS loc_lng, l.original_lat, l.original_lng, l.reference AS loc_reference, l.set_by_name AS loc_by, l.set_at AS loc_at
+              l.lat AS loc_lat, l.lng AS loc_lng, l.original_lat, l.original_lng, l.reference AS loc_reference, l.set_by_name AS loc_by, l.set_at AS loc_at,
+              va.status AS val_status, va.channel AS val_channel, va.attempts AS val_attempts, va.sent_at AS val_sent_at, va.answered_at AS val_answered_at,
+              va.result_by_name AS val_by, va.result_source AS val_source, va.note AS val_note, va.phone AS val_phone, va.conversation_id AS val_conversation
          FROM recruitment_responses s
          LEFT JOIN recruitment_quality_results r ON r.row_id = s.id
          LEFT JOIN recruitment_response_reviews v ON v.row_id = s.id
          LEFT JOIN recruitment_response_geo g ON g.row_id = s.id
          LEFT JOIN recruitment_response_locations l ON l.row_id = s.id
+         LEFT JOIN recruitment_validations va ON va.row_id = s.id
         WHERE ${where}
         ORDER BY s.source, s.row_number NULLS LAST, s."values" ->> 'sys:fecha', s.id
         LIMIT ${size} OFFSET ${(page - 1) * size}`,
@@ -501,6 +568,9 @@ export class QualityService {
       return k ? (v[k] ?? null) : null;
     };
     const live = await this.ds.query(`SELECT source, count(*)::int AS n FROM recruitment_responses WHERE project_id = $1 AND removed_at IS NULL GROUP BY 1`, [project.id]);
+    const vcounts: { status: string; n: number }[] = await this.ds
+      .query(`SELECT status, count(*)::int AS n FROM recruitment_validations WHERE project_id = $1 GROUP BY 1`, [project.id])
+      .catch(() => []);
     const surveyors = await this.surveyors(project, rows.map((r) => pick(r.source, r.values, 'encuestador')));
     return {
       sources: src.list.map((x) => ({ ...x, rows: live.find((l: any) => l.source === x.source)?.n ?? 0 })),
@@ -510,6 +580,7 @@ export class QualityService {
         suggestion: Object.fromEntries(SUGGESTIONS.map((k) => [k, sum((c) => c.suggestion === k)])) as Record<QualitySuggestion, number>,
         review: { pendiente: sum((c) => !c.estado), aprobada: sum((c) => c.estado === 'aprobada'), anulada: sum((c) => c.estado === 'anulada') },
         source: Object.fromEntries(RESPONSE_SOURCES.map((k) => [k, sum((c) => c.source === k)])) as Record<ResponseSource, number>,
+        validation: Object.fromEntries(vcounts.map((c) => [c.status, c.n])) as Record<string, number>,
       },
       filtered: {
         suggestion: Object.fromEntries(SUGGESTIONS.map((k) => [k, fsum((c) => c.suggestion === k)])) as Record<QualitySuggestion, number>,
@@ -534,6 +605,7 @@ export class QualityService {
         lat: r.loc_lat != null ? String(r.loc_lat) : pick(r.source, r.values, 'lat'),
         lng: r.loc_lng != null ? String(r.loc_lng) : pick(r.source, r.values, 'lng'),
         relocated: relocated(r),
+        validation: validationOf(r),
         geo: r.lookup
           ? {
               match: r.lookup.matchTipo,
@@ -732,6 +804,37 @@ export class QualityService {
     return out;
   }
 
+  /** Ids de las encuestas del proyecto que cumplen el filtro de la lista. */
+  async filteredRowIds(projectId: string, filter: WorklistFilter, limit = 5000): Promise<string[]> {
+    const cfg = await this.configs.findOne({ where: { projectId } });
+    const { where, params } = this.filterSql(projectId, filter ?? {}, this.mappings(cfg?.mapping));
+    const rows: { id: string }[] = await this.ds.query(
+      `SELECT s.id FROM recruitment_responses s LEFT JOIN recruitment_quality_results r ON r.row_id = s.id
+         LEFT JOIN recruitment_response_reviews v ON v.row_id = s.id WHERE ${where} ORDER BY s.created_at LIMIT ${Math.max(1, Math.min(limit, 20000))}`,
+      params,
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * Validación telefónica: si la encuesta tiene resultado y la configuración le da un efecto, ese efecto es la
+   * sugerencia (no es un criterio: no falla ni bloquea; sin resultado no cambia nada).
+   */
+  private async applyValidation<T extends { row_id: string; suggestion: QualitySuggestion }>(projectId: string, scored: T[], only?: string): Promise<T[]> {
+    const [cfg] = await this.ds.query(`SELECT effects FROM recruitment_validation_config WHERE project_id = $1 AND enabled`, [projectId]).catch(() => []);
+    const effects: Record<string, QualitySuggestion | null> = cfg?.effects ?? {};
+    if (!Object.values(effects).some(Boolean)) return scored;
+    const done: { row_id: string; status: string }[] = await this.ds.query(
+      `SELECT row_id, status FROM recruitment_validations WHERE project_id = $1 AND status = ANY($2::text[]) ${only ? 'AND row_id = $3' : ''}`,
+      only ? [projectId, Object.keys(effects), only] : [projectId, Object.keys(effects)],
+    );
+    const byRow = new Map(done.map((d) => [d.row_id, effects[d.status]]));
+    return scored.map((r) => {
+      const e = byRow.get(r.row_id);
+      return e && SUGGESTIONS.includes(e) ? { ...r, suggestion: e } : r;
+    });
+  }
+
   // ── Ubicación reasignada a mano ──
 
   /** Encuesta del proyecto con sus coordenadas de la fuente (y la reasignada, si tiene). */
@@ -776,16 +879,18 @@ export class QualityService {
         user.name?.slice(0, 200) ?? null,
       ],
     );
-    this.evaluateInBackground(tenantId);
-    return { ok: true, lat: round(lat), lng: round(lng) };
+    // Solo esta encuesta se vuelve a evaluar.
+    const evaluation = await this.evaluateOne(tenantId, row.id);
+    return { ok: true, lat: round(lat), lng: round(lng), evaluation };
   }
 
   /** Vuelve a la ubicación de la fuente. */
   async clearLocation(tenantId: string, rowId: string) {
     const project = await this.project(tenantId);
+    await this.locationRow(project.id, rowId);
     await this.ds.query(`DELETE FROM recruitment_response_locations WHERE project_id = $1 AND row_id = $2`, [project.id, rowId]);
-    this.evaluateInBackground(tenantId);
-    return { ok: true };
+    const evaluation = await this.evaluateOne(tenantId, rowId);
+    return { ok: true, evaluation };
   }
 
   /**
@@ -908,6 +1013,11 @@ export class QualityService {
       params.push(f.review);
       where.push(`v.estado = $${params.length}`);
     }
+    if (f.validation === 'ninguna') where.push('NOT EXISTS (SELECT 1 FROM recruitment_validations va WHERE va.row_id = s.id)');
+    else if (f.validation && /^[a-z_]{3,20}$/.test(f.validation)) {
+      params.push(f.validation);
+      where.push(`EXISTS (SELECT 1 FROM recruitment_validations va WHERE va.row_id = s.id AND va.status = $${params.length})`);
+    }
     if (f.q?.trim()) {
       params.push(`%${f.q.trim().slice(0, 100).replace(/[\\%_]/g, '\\$&')}%`);
       where.push(`s."values"::text ILIKE $${params.length}`);
@@ -929,7 +1039,7 @@ export class QualityService {
   }
 
   /** Asignación por fuente; la de antes (una sola, de la hoja) pasa a ser la de la hoja. */
-  private mappings(raw: unknown): QualityMappings {
+  mappings(raw: unknown): QualityMappings {
     const r = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
     if (Object.keys(r).some((k) => (MAPPING_FIELDS as readonly string[]).includes(k))) return { hoja: r as QualityMapping };
     return r as QualityMappings;

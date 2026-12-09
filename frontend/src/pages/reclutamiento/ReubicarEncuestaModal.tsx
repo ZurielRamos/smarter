@@ -8,7 +8,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { ModalShell, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 import { DropdownSelect } from "@/components/ui/dropdown-select";
 import { qualityApi, type ResponseField, type WorklistRow } from "@/services/reclutamiento";
-import { apiError } from "./qualityUi";
+import { SUGGESTION, apiError } from "./qualityUi";
 
 interface Point {
   lat: number;
@@ -269,8 +269,8 @@ export function ReubicarEncuestaModal({
     if (!point) return;
     setSaving(true);
     try {
-      await qualityApi.setLocation(tenantId, row.id, { lat: point.lat, lng: point.lng, reference: value ? `${fieldLabel}: ${value}` : undefined });
-      toast.success("Ubicación reasignada. La calidad se vuelve a evaluar.");
+      const out = await qualityApi.setLocation(tenantId, row.id, { lat: point.lat, lng: point.lng, reference: value ? `${fieldLabel}: ${value}` : undefined });
+      toast.success(out.evaluation ? `Ubicación reasignada · sugerido: ${SUGGESTION[out.evaluation.suggestion].label}` : "Ubicación reasignada");
       onSaved();
     } catch (e) {
       toast.error(apiError(e, "No se pudo guardar la ubicación"));
@@ -424,7 +424,7 @@ export function ReubicarEncuestaModal({
         </div>
       </div>
       <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
-        <p className="mr-auto text-[11px] text-muted-foreground">La hoja no se modifica: la nueva ubicación se guarda en Smarter y la calidad se vuelve a evaluar.</p>
+        <p className="mr-auto text-[11px] text-muted-foreground">La hoja no se modifica: la nueva ubicación se guarda en Smarter y solo esta encuesta se vuelve a evaluar.</p>
         <button type="button" className={secondaryButton} onClick={onClose} disabled={saving}>
           Cancelar
         </button>

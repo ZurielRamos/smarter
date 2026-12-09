@@ -210,7 +210,7 @@ suite('Calidad de las encuestas de la hoja (PostgreSQL)', () => {
     await addRow(4, { B: 'U4', C: '444' });
     await q.evaluate(R.id);
     let w = await q.worklist(R.id, {});
-    expect(w.counts).toEqual({ suggestion: { aprobada: 1, revisar: 2, anulada: 0 }, review: { pendiente: 3, aprobada: 0, anulada: 0 }, source: { hoja: 3, smarter: 0 } });
+    expect(w.counts).toEqual({ suggestion: { aprobada: 1, revisar: 2, anulada: 0 }, review: { pendiente: 3, aprobada: 0, anulada: 0 }, source: { hoja: 3, smarter: 0 }, validation: {} });
     const id4 = w.rows.find((r) => r.rowNumber === 4)!.id;
     expect(await q.review(R.id, { rowIds: [id4], estado: 'aprobada', note: 'ok' }, { name: 'Ana' })).toEqual({ updated: 1 });
     expect(await q.review(R.id, { filter: { suggestion: 'revisar' }, estado: 'anulada' }, { name: 'Ana' })).toEqual({ updated: 2 });
@@ -305,16 +305,18 @@ suite('Calidad de las encuestas de la hoja (PostgreSQL)', () => {
     expect(ctx.value).toBe('las quintas');
     expect(ctx.others.map((o) => o.rowNumber)).toEqual([3]);
     await expect(q.setLocation(R.id, id, { lat: 40, lng: 3 })).rejects.toThrow('dentro de Colombia');
-    await q.setLocation(R.id, id, { lat: 4.6105, lng: -74.0705, reference: 'Barrio: las quintas' }, { name: 'Revisor' });
-    const settle = async (want: string) => {
-      for (let i = 0; i < 40 && (await resultOf(2)).suggestion !== want; i++) await new Promise((r) => setTimeout(r, 50));
-      await q.evaluate(R.id);
-      return resultOf(2);
-    };
-    const moved = await settle('aprobada');
+    const at = async () => Object.fromEntries((await ds.query(`SELECT row_id, evaluated_at FROM recruitment_quality_results`)).map((r: any) => [r.row_id, new Date(r.evaluated_at).getTime()]));
+    const before = await at();
+    await new Promise((r) => setTimeout(r, 20));
+    const out = await q.setLocation(R.id, id, { lat: 4.6105, lng: -74.0705, reference: 'Barrio: las quintas' }, { name: 'Revisor' });
+    expect(out.evaluation).toMatchObject({ suggestion: 'aprobada', fallas: 0 });
+    // Solo se reevaluó esa encuesta.
+    const after = await at();
+    expect(Object.keys(after).filter((k) => after[k] !== before[k])).toEqual([id]);
+    const moved = await resultOf(2);
     expect(moved).toMatchObject({ suggestion: 'aprobada', lat: '4.6105', lng: '-74.0705', relocated: { originalLat: '0', originalLng: '0', reference: 'Barrio: las quintas', by: 'Revisor' } });
     await q.clearLocation(R.id, id);
-    const back = await settle('anulada');
+    const back = await resultOf(2);
     expect(back).toMatchObject({ suggestion: 'anulada', lat: '0', relocated: null });
   });
 });

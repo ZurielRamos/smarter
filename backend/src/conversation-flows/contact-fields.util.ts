@@ -318,6 +318,18 @@ export const FLOW_SPECIAL_VARIABLES: {
   },
 ];
 
+/** Variables de la validación telefónica (solo cuentas de reclutamiento): las pone la validación al enviar la plantilla. */
+export const VALIDATION_FLOW_VARIABLES: { key: string; label: string; description: string }[] = [
+  { key: 'validacion_id', label: 'Validación: id', description: 'Validación telefónica de la encuesta (cuentas de reclutamiento)' },
+  { key: 'validacion_fila', label: 'Validación: fila de la encuesta', description: 'Fila o número de la encuesta que se valida' },
+  { key: 'encuestado_nombre', label: 'Validación: nombre del encuestado', description: 'Nombre del encuestado según la encuesta' },
+  { key: 'encuestado_telefono', label: 'Validación: teléfono del encuestado', description: 'Teléfono del encuestado según la encuesta' },
+  { key: 'encuesta_fecha', label: 'Validación: fecha de la encuesta', description: 'Fecha en que se hizo la encuesta' },
+  { key: 'encuesta_municipio', label: 'Validación: municipio de la encuesta', description: 'Municipio de la encuesta' },
+  { key: 'encuestador_nombre', label: 'Validación: nombre del encuestador', description: 'Encuestador que hizo la encuesta' },
+  { key: 'encuestador_cedula', label: 'Validación: cédula del encuestador', description: 'Cédula del encuestador' },
+  { key: 'proyecto', label: 'Validación: proyecto', description: 'Proyecto de la encuesta' },
+];
 /** Una clave usable como {{variable}} (el motor reconoce letras, números y _). */
 export const VARIABLE_KEY_RE = /^[A-Za-z0-9_]+$/;
 

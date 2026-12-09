@@ -95,6 +95,7 @@ export interface FlowTriggerCandidate {
 import {
   CONTACT_SYSTEM_FIELDS,
   FLOW_SPECIAL_VARIABLES,
+  VALIDATION_FLOW_VARIABLES,
   VARIABLE_KEY_RE,
   WRITABLE_CONTACT_KEYS,
   ACTION_ONLY_CONTACT_KEYS,
@@ -156,7 +157,10 @@ const ACTION_TYPES = new Set<FlowAction['type']>([
   'handoff',
   'resolve',
   'send_template',
+  'validation_result',
+  'validation_answer',
 ]);
+const VALIDATION_FLOW_RESULTS = new Set(['confirmada', 'negada', 'sin_respuesta', 'numero_invalido', 'por_llamar']);
 const OPERATORS = new Set([
   'equals',
   'not_equals',
@@ -265,8 +269,9 @@ export class ConversationFlowsService {
         : f,
     );
 
+    const [t] = await this.flowRepo.manager.query(`SELECT (features ->> 'reclutamiento') = 'true' AS rec FROM tenants WHERE id = $1`, [tenantId]);
     return {
-      special: FLOW_SPECIAL_VARIABLES,
+      special: t?.rec ? [...FLOW_SPECIAL_VARIABLES, ...VALIDATION_FLOW_VARIABLES] : FLOW_SPECIAL_VARIABLES,
       crm,
       custom,
     };
@@ -701,6 +706,16 @@ export class ConversationFlowsService {
             }
             if (a.type === 'send_template') {
               actions.push(await this.sanitizeSendTemplate(a, flow.tenantId));
+              continue;
+            }
+            if (a.type === 'validation_result' || a.type === 'validation_answer') {
+              actions.push({
+                type: a.type,
+                ...(a.type === 'validation_result'
+                  ? { validationResult: VALIDATION_FLOW_RESULTS.has(String(a.validationResult)) ? String(a.validationResult) : 'confirmada' }
+                  : { variable: this.cleanVariable(a.variable) }),
+                value: String(a.value ?? '').slice(0, 1000),
+              });
               continue;
             }
             actions.push({

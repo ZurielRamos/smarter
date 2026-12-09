@@ -266,7 +266,7 @@ suite('Vinculaciones de Survey → membresías (PostgreSQL)', () => {
       expect(defs.map((d: any) => d.field_key)).toEqual(['estado_proyecto', 'tipo_contrato', 'fecha_aceptacion_contrato', 'survey_user_id']);
       const [sid] = await ds.query(`SELECT validations FROM custom_fields WHERE tenant_id = $1 AND field_key = 'survey_user_id'`, [ACTIVE.id]);
       expect(sid.validations.readOnly).toBeUndefined(); // lo escribe quien crea el usuario en Survey
-      expect(defs[0].options).toEqual(['Invitado', 'Registrado', 'Contrato enviado', 'Contrato firmado', 'Activo', 'Retirado']);
+      expect(defs[0].options).toEqual(['Invitado', 'Registrado', 'Contrato enviado', 'Contrato firmado', 'Activo', 'Retirado', 'Encuestado (validación)']);
       expect(await ds.query(`SELECT 1 FROM custom_fields WHERE tenant_id = $1 AND field_group = 'Reclutamiento'`, [INACTIVE.id])).toHaveLength(0);
     });
   });

@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import type { RecordsService } from '../records/records.service';
 import { ContactNetworkService, documentKey, phoneKey } from './contact-network.service';
+import { NOT_RESPONDENT_SQL } from '../reclutamiento/validation/validation.constants';
 
 export interface DedupeReport {
   grupos: number;
@@ -29,7 +30,7 @@ export async function planDedupeByPhone(ds: DataSource, tenantId: string): Promi
   const rows: any[] = await ds.query(
     `SELECT c.*, (SELECT count(*) FROM conversations v WHERE v.record_id = c.id) + (SELECT count(*) FROM notes n WHERE n.record_id = c.id)
             + (SELECT count(*) FROM activities a WHERE a.record_id = c.id) AS related
-       FROM clients c WHERE c.tenant_id = $1 AND c.deleted_at IS NULL`,
+       FROM clients c WHERE c.tenant_id = $1 AND c.deleted_at IS NULL AND ${NOT_RESPONDENT_SQL('c')}`,
     [tenantId],
   );
   // Personas centrales que ya tienen contacto en esta cuenta, por teléfono.
