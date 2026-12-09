@@ -61,9 +61,12 @@ const Automatizaciones = lazy(() => import("./pages/automatizaciones/Automatizac
 const Proyecto = lazy(() => import("./pages/reclutamiento/Proyecto").then((m) => ({ default: m.Proyecto })));
 const RedPersonas = lazy(() => import("./pages/red/RedPersonas").then((m) => ({ default: m.RedPersonas })));
 const PortalOrganizacion = lazy(() => import("./pages/red/PortalOrganizacion").then((m) => ({ default: m.PortalOrganizacion })));
-const Cuestionario = lazy(() => import("./pages/reclutamiento/Cuestionario").then((m) => ({ default: m.Cuestionario })));
+const EstadosRed = lazy(() => import("./pages/red/EstadosRed").then((m) => ({ default: m.EstadosRed })));
 const Segmentos = lazy(() => import("./pages/reclutamiento/Segmentos").then((m) => ({ default: m.Segmentos })));
 const Invitar = lazy(() => import("./pages/reclutamiento/Invitar").then((m) => ({ default: m.Invitar })));
+const EncuestasProyecto = lazy(() => import("./pages/reclutamiento/EncuestasProyecto").then((m) => ({ default: m.EncuestasProyecto })));
+const Calidad = lazy(() => import("./pages/reclutamiento/Calidad").then((m) => ({ default: m.Calidad })));
+const Encuestadores = lazy(() => import("./pages/reclutamiento/Encuestadores").then((m) => ({ default: m.Encuestadores })));
 const PreguntasFrecuentes = lazy(() => import("./pages/reclutamiento/PreguntasFrecuentes").then((m) => ({ default: m.PreguntasFrecuentes })));
 const ProyectoLanding = lazy(() => import("./pages/reclutamiento/landing/LandingEditor").then((m) => ({ default: m.LandingEditor })));
 const ReclutamientoLayout = lazy(() => import("./pages/reclutamiento/ReclutamientoLayout").then((m) => ({ default: m.ReclutamientoLayout })));
@@ -243,10 +246,13 @@ function App() {
               </Route>
               <Route path="/:slug/red" element={<RedPersonas />} />
               <Route path="/:slug/red/portal" element={<PortalOrganizacion />} />
+              <Route path="/:slug/red/estados" element={<EstadosRed />} />
               <Route path="/:slug/reclutamiento" element={<ReclutamientoLayout />}>
                 <Route index element={<Navigate to="proyecto" replace />} />
                 <Route path="proyecto" element={<Proyecto />} />
-                <Route path="cuestionario" element={<Cuestionario />} />
+                <Route path="encuestas" element={<EncuestasProyecto />} />
+                <Route path="encuestadores" element={<Encuestadores />} />
+                <Route path="calidad" element={<Calidad />} />
                 <Route path="segmentos" element={<Segmentos />} />
                 <Route path="invitar" element={<Invitar />} />
                 <Route path="preguntas" element={<PreguntasFrecuentes />} />

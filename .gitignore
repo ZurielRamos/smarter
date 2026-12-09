@@ -37,3 +37,11 @@ backend/etl-cache/
 
 # Database backups (may contain personal data)
 backend/backups/
+
+# Capa de manzanas del DANE (MGN2018 + CNPV2018): 1,4 GB, se carga en PostGIS con tools/geo, no se versiona
+SHP_MGN2018_INTGRD_MANZ/
+*.shp
+*.dbf
+*.shx
+*.sbn
+*.sbx

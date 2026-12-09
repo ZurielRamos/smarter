@@ -117,6 +117,54 @@ export class SurveyResponse {
   @Column({ name: 'client_reviewed_at', type: 'timestamptz', nullable: true })
   clientReviewedAt: Date | null;
 
+  // ── Ubicación cruzada con las manzanas del DANE (solo respuestas con geolocalización; ver geo/geo-enrichment.worker.ts) ──
+  /** exacto | cercano_50m | sin_cobertura | error. Null = aún no se ha cruzado (o la respuesta no tiene ubicación). */
+  @Index()
+  @Column({ name: 'geo_match', type: 'varchar', length: 20, nullable: true })
+  geoMatch: 'exacto' | 'cercano_50m' | 'sin_cobertura' | 'error' | null;
+  /** Distancia en metros del punto a la manzana (0 si cae dentro). */
+  @Column({ name: 'geo_distancia_m', type: 'numeric', precision: 7, scale: 1, nullable: true })
+  geoDistanciaM: string | null;
+  /** La precisión del GPS supera 50 m: la manzana puede no ser la correcta. */
+  @Column({ name: 'geo_precision_baja', type: 'boolean', nullable: true })
+  geoPrecisionBaja: boolean | null;
+  @Column({ name: 'geo_manzana', type: 'varchar', length: 22, nullable: true })
+  geoManzana: string | null;
+  @Column({ name: 'geo_departamento', type: 'varchar', length: 2, nullable: true })
+  geoDepartamento: string | null;
+  @Column({ name: 'geo_departamento_nombre', type: 'varchar', length: 80, nullable: true })
+  geoDepartamentoNombre: string | null;
+  @Column({ name: 'geo_municipio', type: 'varchar', length: 5, nullable: true })
+  geoMunicipio: string | null;
+  @Column({ name: 'geo_municipio_nombre', type: 'varchar', length: 80, nullable: true })
+  geoMunicipioNombre: string | null;
+  /** cabecera | centro_poblado | resto */
+  @Column({ name: 'geo_clase', type: 'varchar', length: 20, nullable: true })
+  geoClase: string | null;
+  /** Localidad, comuna o corregimiento (solo donde el DANE la registra). */
+  @Column({ name: 'geo_comuna', type: 'varchar', length: 80, nullable: true })
+  geoComuna: string | null;
+  /** Estrato (1–6) con más viviendas en la manzana y el % de viviendas que tiene. */
+  @Index()
+  @Column({ name: 'geo_estrato', type: 'smallint', nullable: true })
+  geoEstrato: number | null;
+  @Column({ name: 'geo_estrato_pct', type: 'numeric', precision: 5, scale: 1, nullable: true })
+  geoEstratoPct: string | null;
+  @Column({ name: 'geo_viviendas', type: 'integer', nullable: true })
+  geoViviendas: number | null;
+  @Column({ name: 'geo_hogares', type: 'integer', nullable: true })
+  geoHogares: number | null;
+  @Column({ name: 'geo_personas', type: 'integer', nullable: true })
+  geoPersonas: number | null;
+  /** % de viviendas de la manzana con internet. */
+  @Column({ name: 'geo_pct_internet', type: 'numeric', precision: 5, scale: 1, nullable: true })
+  geoPctInternet: string | null;
+  /** Todo el resultado del cruce (estratos, uso del suelo, servicios, población). */
+  @Column({ name: 'geo_detalle', type: 'jsonb', nullable: true })
+  geoDetalle: Record<string, unknown> | null;
+  @Column({ name: 'geo_procesado_at', type: 'timestamptz', nullable: true })
+  geoProcesadoAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

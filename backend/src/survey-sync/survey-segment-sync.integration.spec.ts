@@ -2,6 +2,8 @@
  * Sincronización de segmentos con un Survey simulado. Requiere base de pruebas:
  *   TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/smarter_test npx jest survey-segment-sync
  */
+// Estas pruebas cubren la sincronización de segmentos, apagada por defecto.
+process.env.SURVEY_SEGMENTS_SYNC = 'true';
 import 'reflect-metadata';
 jest.mock('../etl/file-store.service', () => ({ FileStoreService: class FileStoreService {} }));
 jest.mock('../etl/etl.service', () => ({ EtlService: class EtlService {} }));

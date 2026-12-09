@@ -45,6 +45,22 @@ export interface SurveyResponseItem {
   respondentIdentifier: string | null;
   attributedUserId: string | null;
   createdAt: string;
+  /** Cruce de la ubicación con las manzanas del DANE (solo respuestas con geolocalización). */
+  geoMatch?: "exacto" | "cercano_50m" | "sin_cobertura" | "error" | null;
+  geoDistanciaM?: string | null;
+  geoPrecisionBaja?: boolean | null;
+  geoManzana?: string | null;
+  geoDepartamentoNombre?: string | null;
+  geoMunicipioNombre?: string | null;
+  geoClase?: string | null;
+  geoComuna?: string | null;
+  geoEstrato?: number | null;
+  geoEstratoPct?: string | null;
+  geoViviendas?: number | null;
+  geoHogares?: number | null;
+  geoPersonas?: number | null;
+  geoPctInternet?: string | null;
+  geoProcesadoAt?: string | null;
 }
 
 export async function getSurveyAgentLink(id: string): Promise<{ token: string }> {

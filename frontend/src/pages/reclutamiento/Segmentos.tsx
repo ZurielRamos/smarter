@@ -1,536 +1,575 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useParams } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, Clock, Filter, Gift, Info, Loader2, Pencil, Plus, Tags, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { FileSpreadsheet, Grid3x3, Info, Loader2, Pencil, Plus, Tags, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { ModalShell, Segmented, Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
+import { ModalShell, Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 import { DropdownSelect } from "@/components/ui/dropdown-select";
 import { NumberField } from "@/components/ui/number-field";
-import {
-  reclutamientoApi,
-  type Segment,
-  type SegmentContractType,
-  type SegmentFields,
-  type SegmentList,
-  type SurveyAnswer,
-  type SurveyQuestion,
-} from "@/services/reclutamiento";
+import { qualityApi, quotasApi, type QualityConfig, type QualityRule, type Quota, type QuotaCountMode, type QuotaGridDimension, type QuotaList } from "@/services/reclutamiento";
 import { SectionHeader } from "./SectionHeader";
+import { apiError } from "./qualityUi";
+import { RuleConditions } from "./RuleConditions";
+import { EMPTY_RULE, fieldName, ruleComplete, ruleText, useRuleFieldOptions } from "./ruleConditionsUtil";
+import { SegmentosImport } from "./SegmentosImport";
+import { useTenantId } from "./useTenantId";
 
-const CONTRACT_TYPES: { value: string; label: string; help: string }[] = [
-  { value: "", label: "Sin definir", help: "Survey lo deduce del nombre o la descripción." },
-  { value: "0", label: "Todos", help: "Aplica a cualquier persona, sin validar su contrato." },
-  { value: "1", label: "Coordinador", help: "Solo para quien dirige un grupo." },
-  { value: "2", label: "Encuestador coordinado", help: "Solo para encuestadores con coordinador." },
-  { value: "3", label: "Encuestador independiente", help: "Solo para encuestadores sin coordinador." },
-];
-const contractLabel = (t: SegmentContractType | null) => CONTRACT_TYPES.find((c) => c.value === (t == null ? "" : String(t)))?.label ?? "Sin definir";
+const money = (n: number | null) => (n == null ? null : n.toLocaleString("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }));
+const pct = (a: number, b: number) => (b > 0 ? Math.min(100, Math.round((100 * a) / b)) : 0);
 
-const money = (n: number) => n.toLocaleString("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 2 });
-
-const apiError = (e: any, fallback: string) => {
-  const msg = e?.response?.data?.message;
-  return Array.isArray(msg) ? msg.join(", ") : msg || fallback;
-};
-
-type Kind = "criteria" | "bonus";
-type Sample = "unset" | "yes" | "no";
-
-/** Segmentos del proyecto: las tarifas con las que se calculan las liquidaciones. */
+/** Segmentos de la muestra (cuotas): cuántas encuestas válidas se necesitan que cumplan unas condiciones, con su avance. */
 export function Segmentos() {
+  const tenantId = useTenantId();
   const { slug } = useParams();
   const { user } = useAuth();
-  const tenantId = user?.tenantRoles.find((tr) => tr.tenant.slug === slug)?.tenant.id;
+  const role = user?.tenantRoles.find((tr) => tr.tenant.slug === slug)?.role;
+  const canEdit = !!user?.isSuperAdmin || role === "owner" || role === "admin";
+  const [data, setData] = useState<QuotaList | null>(null);
+  const [cfg, setCfg] = useState<QualityConfig | null>(null);
+  const [editing, setEditing] = useState<Quota | "new" | null>(null);
+  const [grid, setGrid] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [toRemove, setToRemove] = useState<{ id: string; name: string; group: boolean } | null>(null);
 
-  const [data, setData] = useState<SegmentList | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<Segment | "new" | null>(null);
-  const [toDelete, setToDelete] = useState<Segment | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const reload = () => {
-    if (!tenantId) return;
-    reclutamientoApi
-      .getSegments(tenantId)
+  const load = () =>
+    quotasApi
+      .list(tenantId)
       .then(setData)
-      .catch(() => setError("No se pudieron cargar los segmentos"));
+      .catch((e) => toast.error(apiError(e, "No se pudieron cargar los segmentos")));
+  useEffect(() => {
+    if (!tenantId) return;
+    load();
+    qualityApi
+      .config(tenantId)
+      .then(setCfg)
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantId]);
+  // El avance se recalcula en segundo plano después de cada cambio: se refresca unos segundos después.
+  const refreshSoon = (d: QuotaList) => {
+    setData(d);
+    setTimeout(load, 2500);
   };
-  useEffect(reload, [tenantId]);
-
-  const syncing = !!data?.syncing;
-  const criteria = useMemo(() => (data?.segments ?? []).filter((s) => s.questionId != null), [data]);
-  const bonuses = useMemo(() => (data?.segments ?? []).filter((s) => s.questionId == null), [data]);
-
-  async function remove() {
-    if (!tenantId || !toDelete) return;
-    setDeleting(true);
+  const run = async (fn: () => Promise<QuotaList>, ok: string) => {
     try {
-      await reclutamientoApi.deleteSegment(tenantId, toDelete.id);
-      toast.success(syncing ? "Segmento borrado. Se borrará en Survey en unos segundos." : "Segmento borrado");
-      reload();
+      refreshSoon(await fn());
+      toast.success(ok);
+      return true;
     } catch (e) {
-      toast.error(apiError(e, "No se pudo borrar el segmento"));
-    } finally {
-      setDeleting(false);
-      setToDelete(null);
+      toast.error(apiError(e, "No se pudo guardar"));
+      return false;
     }
-  }
+  };
+
+  if (!data || !cfg) return <Spinner />;
+  const singles = data.quotas.filter((q) => !q.groupKey);
+  const groups = [...new Map(data.quotas.filter((q) => q.groupKey).map((q) => [q.groupKey!, q.groupName ?? "Cuota cruzada"])).entries()].map(([key, name]) => ({
+    key,
+    name,
+    cells: data.quotas.filter((q) => q.groupKey === key),
+  }));
+  const t = data.totals;
+  const encuestas = (q: Quota, state?: string) => `/${slug}/reclutamiento/encuestas?quotaId=${q.id}${state ? `&quotaState=${state}` : ""}`;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader title="Segmentos" subtitle="Las tarifas con las que se calculan las liquidaciones del proyecto">
-        <button type="button" className={primaryButton} onClick={() => setEditing("new")} disabled={!data}>
-          <Plus className="h-3.5 w-3.5" />
-          Nuevo segmento
-        </button>
+    <div className="flex h-full flex-col overflow-hidden">
+      <SectionHeader title="Segmentos" subtitle="Cuotas de la muestra: cuántas encuestas válidas se necesitan de cada tipo, y cómo va cada una.">
+        {canEdit && (
+          <>
+            <button type="button" className={secondaryButton} onClick={() => setImporting(true)}>
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Importar desde Excel
+            </button>
+            <button type="button" className={secondaryButton} onClick={() => setGrid(true)}>
+              <Grid3x3 className="h-3.5 w-3.5" /> Cuota cruzada
+            </button>
+            <button type="button" className={primaryButton} onClick={() => setEditing("new")}>
+              <Plus className="h-3.5 w-3.5" /> Nuevo segmento
+            </button>
+          </>
+        )}
       </SectionHeader>
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-5 p-5">
-          <Explainer syncing={syncing} />
-
-          {syncing && data && !data.projectInSurvey && (
-            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-foreground dark:border-amber-600/50 dark:bg-amber-500/10">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <p className="leading-relaxed">
-                El proyecto aún no está en Survey. Puedes crear segmentos ahora: se enviarán cuando el proyecto se cree o se vincule desde la ficha General. Los criterios por respuesta solo se pueden elegir cuando el proyecto ya está en Survey.
+      <div className="flex-1 overflow-auto">
+        <div className="mx-auto max-w-4xl space-y-4 p-4">
+          <section className="flex flex-wrap items-start gap-3 rounded-xl border border-border bg-card p-4 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p>
+                Cada segmento tiene condiciones (por ejemplo, municipio y estrato del DANE) y una meta. Las encuestas válidas cuentan por orden de fecha hasta la meta; las siguientes quedan como{" "}
+                <b className="text-foreground">sobrecuota</b>.
               </p>
+              <p>La tarifa es el valor de referencia por encuesta de cada segmento.</p>
             </div>
-          )}
-
-          {error ? (
-            <p className="text-sm text-red-600">{error}</p>
-          ) : !data ? (
-            <Spinner />
-          ) : data.segments.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border p-8 text-center">
-              <Tags className="mx-auto h-6 w-6 text-muted-foreground" />
-              <p className="mt-2 text-sm font-medium text-foreground">Este proyecto aún no tiene segmentos</p>
-              <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-                {syncing
-                  ? "Sin segmentos, Survey no puede crear periodos ni liquidaciones. Empieza por la tarifa principal: por ejemplo, «Encuesta efectiva» con su valor."
-                  : "Crea la tarifa principal del proyecto, por ejemplo «Encuesta efectiva» con su valor."}
-              </p>
-              <button type="button" className={`${primaryButton} mt-4`} onClick={() => setEditing("new")}>
-                <Plus className="h-3.5 w-3.5" />
-                Crear el primer segmento
-              </button>
-            </div>
-          ) : (
-            <>
-              {(syncing || criteria.length > 0) && (
-                <Group
-                  icon={<Filter className="h-4 w-4" />}
-                  title="Por criterio de respuesta"
-                  description="Se pagan por cada encuesta aprobada cuya respuesta coincide con el criterio."
-                  segments={criteria}
-                  empty="Aún no hay segmentos por criterio."
-                  onEdit={setEditing}
-                  onDelete={setToDelete}
-                />
-              )}
-              <Group
-                icon={<Gift className="h-4 w-4" />}
-                title={criteria.length > 0 || syncing ? "Sin criterio (bonificaciones y tarifas generales)" : "Segmentos del proyecto"}
-                description="No dependen de una respuesta: se asignan al liquidar, por ejemplo un bono o una tarifa fija."
-                segments={bonuses}
-                empty="Aún no hay segmentos sin criterio."
-                onEdit={setEditing}
-                onDelete={setToDelete}
+            <label className="block w-80">
+              <span className="mb-1 block font-medium text-foreground">Cuentan como hechas</span>
+              <DropdownSelect
+                value={data.countMode}
+                onChange={(v) => canEdit && v !== data.countMode && run(() => quotasApi.setCountMode(tenantId, v as QuotaCountMode), "Guardado; se recalcula el avance")}
+                options={[
+                  { value: "valida", label: "Válidas: aprobadas por el revisor o sugeridas aprobadas" },
+                  { value: "revisor", label: "Solo las aprobadas por el revisor" },
+                ]}
               />
-            </>
+            </label>
+          </section>
+
+          {data.quotas.length > 0 && (
+            <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {(
+                [
+                  ["Meta", t.goal, "text-foreground"],
+                  ["Hechas", t.cuenta, "text-emerald-700 dark:text-emerald-300"],
+                  ["Faltan", Math.max(0, t.goal - t.cuenta), "text-foreground"],
+                  ["En revisión", t.revision, "text-amber-700 dark:text-amber-300"],
+                  ["Sobrecuota", t.sobrecuota, "text-orange-700 dark:text-orange-300"],
+                ] as const
+              ).map(([label, n, cls]) => (
+                <div key={label} className="rounded-xl border border-border bg-card px-4 py-3">
+                  <p className="text-[11px] text-muted-foreground">{label}</p>
+                  <p className={`text-lg font-semibold ${cls}`}>{n.toLocaleString("es-CO")}</p>
+                </div>
+              ))}
+            </section>
           )}
+
+          {data.quotas.length === 0 && (
+            <section className="rounded-xl border border-border bg-card p-8 text-center">
+              <Tags className="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
+              <p className="text-sm font-medium text-foreground">Este proyecto aún no tiene segmentos</p>
+              <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
+                Crea un segmento por cada tipo de encuesta que necesitas (por ejemplo «Bogotá · estrato 1-2», meta 120), una cuota cruzada (municipio × estrato) o impórtalos desde Excel.
+              </p>
+            </section>
+          )}
+
+          {singles.length > 0 && (
+            <section className="divide-y divide-border rounded-xl border border-border bg-card">
+              {singles.map((q) => (
+                <div key={q.id} className="space-y-2 px-4 py-3">
+                  <div className="flex flex-wrap items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-foreground">{q.name}</p>
+                      <p className="text-xs text-muted-foreground">{ruleText(cfg, q.rule)}</p>
+                    </div>
+                    {q.tariff != null && <span className="rounded bg-muted px-2 py-0.5 text-xs text-foreground">{money(q.tariff)} c/u</span>}
+                    {canEdit && (
+                      <div className="flex gap-1">
+                        <button type="button" aria-label="Editar segmento" className="rounded-md p-1.5 text-muted-foreground hover:bg-muted" onClick={() => setEditing(q)}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button type="button" aria-label="Quitar segmento" className="rounded-md p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600" onClick={() => setToRemove({ id: q.id, name: q.name, group: false })}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <Progress q={q} link={encuestas} />
+                </div>
+              ))}
+            </section>
+          )}
+
+          {groups.map((g) => {
+            const rows = [...new Set(g.cells.map((c) => c.cell?.row ?? ""))];
+            const cols = [...new Set(g.cells.map((c) => c.cell?.col ?? ""))];
+            const goal = g.cells.reduce((a, c) => a + c.goal, 0);
+            const done = g.cells.reduce((a, c) => a + c.progress.cuenta, 0);
+            return (
+              <section key={g.key} className="rounded-xl border border-border bg-card">
+                <header className="flex items-center gap-3 border-b border-border px-4 py-3">
+                  <Grid3x3 className="h-4 w-4 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-foreground">{g.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {done.toLocaleString("es-CO")} de {goal.toLocaleString("es-CO")} ({pct(done, goal)}%) · {g.cells.length} segmentos ·{" "}
+                      {g.cells[0].dims
+                        ? `${g.cells[0].dims.map((d) => d.name).join(" × ")} (${[...new Set(g.cells[0].rule.conditions.map((c) => fieldName(cfg, c.column)))].join(", ")})`
+                        : ruleText(cfg, { match: "all", conditions: g.cells[0].rule.conditions.map((c) => ({ ...c, value: "…" })) })}
+                    </p>
+                  </div>
+                  {canEdit && (
+                    <button type="button" aria-label="Quitar la cuota cruzada" className="rounded-md p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600" onClick={() => setToRemove({ id: g.key, name: g.name, group: true })}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </header>
+                {g.cells[0].dims ? (
+                  <DimsTable cells={g.cells} canEdit={canEdit} link={encuestas} onGoal={(q, n) => run(() => quotasApi.update(tenantId, q.id, { goal: n }), "Meta guardada")} />
+                ) : (
+                <div className="overflow-x-auto p-3">
+                  <table className="text-xs">
+                    <thead>
+                      <tr>
+                        <th />
+                        {cols.map((c) => (
+                          <th key={c} className="px-2 py-1 text-left font-medium text-foreground">
+                            {c}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r) => (
+                        <tr key={r}>
+                          <th className="px-2 py-1 text-left font-medium text-foreground">{r}</th>
+                          {cols.map((c) => {
+                            const q = g.cells.find((x) => x.cell?.row === r && x.cell?.col === c);
+                            if (!q) return <td key={c} />;
+                            return (
+                              <td key={c} className="min-w-[9rem] p-1 align-top">
+                                <div className="space-y-1 rounded-lg border border-border p-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <Link to={encuestas(q)} className="font-semibold text-foreground hover:underline">
+                                      {q.progress.cuenta}
+                                    </Link>
+                                    {canEdit ? (
+                                      <span className="flex items-center gap-1 text-muted-foreground">
+                                        de
+                                        <span className="w-16">
+                                          <NumberField
+                                            value={q.goal}
+                                            min={1}
+                                            decimals={0}
+                                            onChange={() => undefined}
+                                            onCommit={(n) => {
+                                              if (n == null || n === q.goal || n < 1) return;
+                                              run(() => quotasApi.update(tenantId, q.id, { goal: n }), "Meta guardada");
+                                            }}
+                                          />
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span className="text-muted-foreground">de {q.goal}</span>
+                                    )}
+                                  </div>
+                                  <Bar q={q} />
+                                  {(q.progress.revision > 0 || q.progress.sobrecuota > 0) && (
+                                    <p className="text-[10px] text-muted-foreground">
+                                      {q.progress.revision > 0 && <span className="text-amber-700 dark:text-amber-300">{q.progress.revision} en revisión </span>}
+                                      {q.progress.sobrecuota > 0 && (
+                                        <Link to={encuestas(q, "sobrecuota")} className="text-orange-700 hover:underline dark:text-orange-300">
+                                          {q.progress.sobrecuota} sobrecuota
+                                        </Link>
+                                      )}
+                                    </p>
+                                  )}
+                                </div>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {g.cells[0].tariff != null && <p className="mt-2 text-[11px] text-muted-foreground">Tarifa: {money(g.cells[0].tariff)} por encuesta</p>}
+                </div>
+                )}
+              </section>
+            );
+          })}
         </div>
       </div>
 
-      {editing && tenantId && data && (
-        <SegmentModal
-          tenantId={tenantId}
-          segment={editing === "new" ? null : editing}
-          syncing={syncing}
-          projectInSurvey={data.projectInSurvey}
+      {editing && (
+        <QuotaEditor
+          cfg={cfg}
+          initial={editing === "new" ? undefined : editing}
           onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            reload();
+          onSave={async (b) => {
+            const ok = await run(() => (editing === "new" ? quotasApi.create(tenantId, b) : quotasApi.update(tenantId, editing.id, b)), editing === "new" ? "Segmento creado" : "Segmento guardado");
+            if (ok) setEditing(null);
+          }}
+        />
+      )}
+      {importing && (
+        <SegmentosImport
+          tenantId={tenantId}
+          cfg={cfg}
+          groups={groups.map((g) => ({ key: g.key, name: g.name }))}
+          onClose={() => setImporting(false)}
+          onDone={(l) => {
+            setImporting(false);
+            refreshSoon(l);
+          }}
+        />
+      )}
+      {grid && (
+        <GridEditor
+          cfg={cfg}
+          onClose={() => setGrid(false)}
+          onSave={async (b) => {
+            if (await run(() => quotasApi.grid(tenantId, b), "Cuota cruzada creada")) setGrid(false);
           }}
         />
       )}
       <ConfirmModal
-        open={!!toDelete}
-        onClose={() => setToDelete(null)}
-        onConfirm={remove}
-        title={`¿Borrar «${toDelete?.name ?? ""}»?`}
-        description={
-          syncing
-            ? "También se borrará en Survey. Si el segmento ya se usó en liquidaciones o periodos, Survey no lo deja borrar: en ese caso volverá a aparecer aquí y verás el aviso en el estado de la sincronización."
-            : "El segmento se borrará de este proyecto."
-        }
-        confirmLabel="Borrar"
-        variant="danger"
-        loading={deleting}
+        open={!!toRemove}
+        onClose={() => setToRemove(null)}
+        onConfirm={async () => {
+          const r = toRemove!;
+          setToRemove(null);
+          await run(() => (r.group ? quotasApi.removeGroup(tenantId, r.id) : quotasApi.remove(tenantId, r.id)), r.group ? "Cuota cruzada quitada" : "Segmento quitado");
+        }}
+        title={`Quitar «${toRemove?.name ?? ""}»`}
+        description={toRemove?.group ? "Se quitan todas sus celdas. Las encuestas no se tocan." : "Las encuestas no se tocan; solo dejan de contarse en este segmento."}
+        confirmLabel="Quitar"
+        variant="warning"
       />
     </div>
   );
 }
 
-function Explainer({ syncing }: { syncing: boolean }) {
+/** Segmentos importados: una fila por segmento con sus dimensiones, la meta (editable) y el avance. */
+function DimsTable({ cells, canEdit, link, onGoal }: { cells: Quota[]; canEdit: boolean; link: (q: Quota, state?: string) => string; onGoal: (q: Quota, n: number) => void }) {
+  const names = cells[0].dims!.map((d) => d.name);
   return (
-    <div className="rounded-xl border border-border bg-muted/40 p-4">
-      <div className="flex gap-3">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
-        <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-          <p className="text-sm font-medium text-foreground">¿Qué es un segmento?</p>
-          <p>
-            Es una tarifa: un nombre y un valor por unidad. Al liquidar, cada encuestador recibe <b className="text-foreground">unidades × valor</b> por cada segmento.
-            {syncing && " Son los valores que Survey usa de verdad; los «precios» de la ficha General son solo informativos."}
-          </p>
-          <ul className="list-disc space-y-1 pl-4">
-            {syncing && (
-              <li>
-                <b className="text-foreground">Por criterio:</b> se paga cuando la respuesta a una pregunta del cuestionario coincide. Ejemplo: «Estrato» = «3» paga $12.000.
-              </li>
-            )}
-            <li>
-              <b className="text-foreground">{syncing ? "Sin criterio:" : "Tarifas:"}</b> {syncing ? "bonos o tarifas que se asignan al liquidar." : "cada segmento es un concepto de pago con su valor."}
-            </li>
-            <li>
-              <b className="text-foreground">Afecta la muestra:</b> si sus unidades cuentan como encuestas hechas. Un bono normalmente no.
-            </li>
-          </ul>
-        </div>
-      </div>
+    <div className="max-h-[32rem] overflow-auto">
+      <table className="w-full text-xs">
+        <thead className="sticky top-0 bg-muted text-left text-muted-foreground">
+          <tr>
+            {names.map((n) => (
+              <th key={n} className="px-3 py-2 font-medium">
+                {n}
+              </th>
+            ))}
+            <th className="px-3 py-2 text-right font-medium">Meta</th>
+            <th className="px-3 py-2 font-medium">Avance</th>
+            <th className="px-3 py-2 text-right font-medium">Revisión</th>
+            <th className="px-3 py-2 text-right font-medium">Sobrecuota</th>
+            <th className="px-3 py-2 text-right font-medium">Tarifa</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cells.map((q) => (
+            <tr key={q.id} className="border-t border-border">
+              {names.map((n) => (
+                <td key={n} className="px-3 py-1.5 text-foreground">
+                  {q.dims?.find((d) => d.name === n)?.value ?? "—"}
+                </td>
+              ))}
+              <td className="px-3 py-1.5 text-right">
+                {canEdit ? (
+                  <span className="ml-auto block w-16">
+                    <NumberField value={q.goal} min={1} decimals={0} onChange={() => undefined} onCommit={(n) => n != null && n >= 1 && n !== q.goal && onGoal(q, n)} />
+                  </span>
+                ) : (
+                  q.goal
+                )}
+              </td>
+              <td className="w-48 px-3 py-1.5">
+                <Link to={link(q, "cuenta")} className="mb-0.5 block text-foreground hover:underline">
+                  {q.progress.cuenta} ({pct(q.progress.cuenta, q.goal)}%)
+                </Link>
+                <Bar q={q} />
+              </td>
+              <td className="px-3 py-1.5 text-right">
+                {q.progress.revision > 0 ? (
+                  <Link to={link(q, "revision")} className="text-amber-700 hover:underline dark:text-amber-300">
+                    {q.progress.revision}
+                  </Link>
+                ) : (
+                  <span className="text-muted-foreground">0</span>
+                )}
+              </td>
+              <td className="px-3 py-1.5 text-right">
+                {q.progress.sobrecuota > 0 ? (
+                  <Link to={link(q, "sobrecuota")} className="text-orange-700 hover:underline dark:text-orange-300">
+                    {q.progress.sobrecuota}
+                  </Link>
+                ) : (
+                  <span className="text-muted-foreground">0</span>
+                )}
+              </td>
+              <td className="px-3 py-1.5 text-right text-muted-foreground">{money(q.tariff) ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-function Group({
-  icon,
-  title,
-  description,
-  segments,
-  empty,
-  onEdit,
-  onDelete,
-}: {
-  icon: ReactNode;
-  title: string;
-  description: string;
-  segments: Segment[];
-  empty: string;
-  onEdit: (s: Segment) => void;
-  onDelete: (s: Segment) => void;
-}) {
+function Bar({ q }: { q: Quota }) {
   return (
-    <section className="rounded-xl border border-border bg-card">
-      <header className="flex gap-3 border-b border-border px-4 py-3">
-        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-700/30 dark:text-brand-200">{icon}</span>
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">
-            {title} <span className="font-normal text-muted-foreground">· {segments.length}</span>
-          </h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
-        </div>
-      </header>
-      {segments.length === 0 ? (
-        <p className="p-4 text-xs text-muted-foreground">{empty}</p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {segments.map((s) => (
-            <li key={s.id} className="flex items-start gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-foreground">{s.name}</span>
-                  <SyncBadge state={s.syncState} surveyId={s.surveyId} />
-                </div>
-                {s.questionId != null && (
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Si <b className="text-foreground">{s.questionLabel ?? `pregunta ${s.questionId}`}</b> = <b className="text-foreground">{s.answerLabel ?? `respuesta ${s.answerId}`}</b>
-                    {s.questionIdAdd != null && (
-                      <>
-                        {" "}
-                        y <b className="text-foreground">{s.questionAddLabel ?? `pregunta ${s.questionIdAdd}`}</b> = <b className="text-foreground">{s.answerAddLabel ?? `respuesta ${s.answerIdAdd}`}</b>
-                      </>
-                    )}
-                  </p>
-                )}
-                <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-                  <span>Contrato: {contractLabel(s.contractType)}</span>
-                  <span>{s.affectsSample == null ? "Muestra: sin definir" : s.affectsSample ? "Cuenta para la muestra" : "No cuenta para la muestra"}</span>
-                </p>
-                {s.description && <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{s.description}</p>}
-              </div>
-              <span className="shrink-0 text-sm font-semibold text-foreground">{money(s.value)}</span>
-              <div className="flex shrink-0 gap-1">
-                <button type="button" aria-label={`Editar ${s.name}`} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => onEdit(s)}>
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                <button type="button" aria-label={`Borrar ${s.name}`} className="rounded-md p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10" onClick={() => onDelete(s)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function SyncBadge({ state, surveyId }: { state: Segment["syncState"]; surveyId: number | null }) {
-  if (state === "local") return null;
-  if (state === "synced") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-medium text-green-800 dark:bg-green-500/15 dark:text-green-300">
-        <CheckCircle2 className="h-3 w-3" /> En Survey #{surveyId}
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-      <Clock className="h-3 w-3" /> Enviando a Survey
+    <span className="block h-1.5 w-full overflow-hidden rounded-full bg-muted">
+      <span className={`block h-full ${q.progress.cuenta >= q.goal ? "bg-emerald-500" : "bg-brand-500"}`} style={{ width: `${pct(q.progress.cuenta, q.goal)}%` }} />
     </span>
   );
 }
 
-// ───────────────────────────── Crear y editar ─────────────────────────────
-
-function SegmentModal({
-  tenantId,
-  segment,
-  syncing,
-  projectInSurvey,
-  onClose,
-  onSaved,
-}: {
-  tenantId: string;
-  segment: Segment | null;
-  syncing: boolean;
-  projectInSurvey: boolean;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const canUseCriteria = syncing && projectInSurvey;
-  const [kind, setKind] = useState<Kind>(segment?.questionId != null ? "criteria" : "bonus");
-  const [name, setName] = useState(segment?.name ?? "");
-  const [value, setValue] = useState<number | null>(segment?.value ?? null);
-  const [description, setDescription] = useState(segment?.description ?? "");
-  const [sample, setSample] = useState<Sample>(segment?.affectsSample == null ? "unset" : segment.affectsSample ? "yes" : "no");
-  const [contractType, setContractType] = useState(segment?.contractType == null ? "" : String(segment.contractType));
-  const [q1, setQ1] = useState(segment?.questionId != null ? String(segment.questionId) : "");
-  const [a1, setA1] = useState(segment?.answerId != null ? String(segment.answerId) : "");
-  const [useSecond, setUseSecond] = useState(segment?.questionIdAdd != null);
-  const [q2, setQ2] = useState(segment?.questionIdAdd != null ? String(segment.questionIdAdd) : "");
-  const [a2, setA2] = useState(segment?.answerIdAdd != null ? String(segment.answerIdAdd) : "");
-  const [questions, setQuestions] = useState<SurveyQuestion[] | null>(null);
-  const [answers1, setAnswers1] = useState<SurveyAnswer[] | null>(null);
-  const [answers2, setAnswers2] = useState<SurveyAnswer[] | null>(null);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!canUseCriteria) return;
-    reclutamientoApi
-      .getSurveyQuestions(tenantId)
-      .then(setQuestions)
-      .catch((e) => setLookupError(apiError(e, "No se pudieron traer las preguntas de Survey")));
-  }, [tenantId, canUseCriteria]);
-
-  useEffect(() => {
-    if (!q1 || !canUseCriteria) return setAnswers1(null);
-    reclutamientoApi.getSurveyAnswers(tenantId, Number(q1)).then(setAnswers1).catch(() => setAnswers1([]));
-  }, [tenantId, q1, canUseCriteria]);
-  useEffect(() => {
-    if (!q2 || !canUseCriteria) return setAnswers2(null);
-    reclutamientoApi.getSurveyAnswers(tenantId, Number(q2)).then(setAnswers2).catch(() => setAnswers2([]));
-  }, [tenantId, q2, canUseCriteria]);
-
-  const questionOptions = (exclude?: string) => [
-    { value: "", label: "Elige una pregunta" },
-    ...(questions ?? []).filter((q) => String(q.id) !== exclude).map((q) => ({ value: String(q.id), label: `${q.letter ? `${q.letter}. ` : ""}${q.nombre}${q.active ? "" : " (ya no está en el Drive)"}` })),
-  ];
-  const answerOptions = (list: SurveyAnswer[] | null, current: string, currentLabel: string | null) => {
-    const opts = [{ value: "", label: list ? "Elige una respuesta" : "Elige primero la pregunta" }, ...(list ?? []).map((a) => ({ value: String(a.id), label: a.nombre }))];
-    if (current && !opts.some((o) => o.value === current)) opts.push({ value: current, label: currentLabel ?? `Respuesta ${current}` });
-    return opts;
-  };
-
-  const labelOf = <T extends { id: number; nombre: string }>(list: T[] | null, id: string, fallback: string | null) => list?.find((x) => String(x.id) === id)?.nombre ?? fallback;
-
-  const missing: string[] = [];
-  if (!name.trim()) missing.push("el nombre");
-  if (value == null) missing.push("el valor");
-  if (kind === "criteria") {
-    if (!q1 || !a1) missing.push("la pregunta y la respuesta del criterio");
-    if (useSecond && (!q2 || !a2)) missing.push("la pregunta y la respuesta del segundo criterio");
-  }
-
-  async function save() {
-    if (missing.length) return;
-    setSaving(true);
-    const criteriaOn = kind === "criteria" && canUseCriteria;
-    const input: Partial<SegmentFields> = {
-      name: name.trim(),
-      value: value!,
-      description: description.trim(),
-      affectsSample: sample === "unset" ? null : sample === "yes",
-      contractType: contractType === "" ? null : (Number(contractType) as SegmentContractType),
-      // Si no se pueden elegir criterios (sin Survey), no se envían: los que ya tuviera se conservan.
-      ...(canUseCriteria
-        ? {
-            questionId: criteriaOn ? Number(q1) : null,
-            questionLabel: criteriaOn ? labelOf(questions?.map((q) => ({ id: q.id, nombre: q.nombre })) ?? null, q1, segment?.questionLabel ?? null) : null,
-            answerId: criteriaOn ? Number(a1) : null,
-            answerLabel: criteriaOn ? labelOf(answers1, a1, segment?.answerLabel ?? null) : null,
-            questionIdAdd: criteriaOn && useSecond ? Number(q2) : null,
-            questionAddLabel: criteriaOn && useSecond ? labelOf(questions?.map((q) => ({ id: q.id, nombre: q.nombre })) ?? null, q2, segment?.questionAddLabel ?? null) : null,
-            answerIdAdd: criteriaOn && useSecond ? Number(a2) : null,
-            answerAddLabel: criteriaOn && useSecond ? labelOf(answers2, a2, segment?.answerAddLabel ?? null) : null,
-          }
-        : {}),
-    };
-    try {
-      if (segment) await reclutamientoApi.updateSegment(tenantId, segment.id, input);
-      else await reclutamientoApi.createSegment(tenantId, input);
-      toast.success(syncing ? "Segmento guardado. Se enviará a Survey en unos segundos." : "Segmento guardado");
-      onSaved();
-    } catch (e) {
-      toast.error(apiError(e, "No se pudo guardar el segmento"));
-    } finally {
-      setSaving(false);
-    }
-  }
-
+function Progress({ q, link }: { q: Quota; link: (q: Quota, state?: string) => string }) {
+  const p = q.progress;
   return (
-    <ModalShell title={segment ? `Editar «${segment.name}»` : "Nuevo segmento"} onClose={onClose} busy={saving} wide>
-      <form
-        className="space-y-5 p-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        {syncing && (
-          <Segmented<Kind>
-            label="¿Cómo se paga?"
-            value={kind}
-            onChange={setKind}
-            options={[
-              { value: "bonus", label: "Sin criterio", description: "Bono o tarifa que se asigna al liquidar." },
-              {
-                value: "criteria",
-                label: "Por criterio de respuesta",
-                description: canUseCriteria ? "Por cada encuesta aprobada cuya respuesta coincide." : "Disponible cuando el proyecto esté en Survey.",
-              },
-            ]}
-            disabled={!canUseCriteria && kind === "bonus"}
-          />
+    <div className="space-y-1">
+      <Bar q={q} />
+      <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        <Link to={link(q, "cuenta")} className="font-medium text-foreground hover:underline">
+          {p.cuenta.toLocaleString("es-CO")} de {q.goal.toLocaleString("es-CO")} ({pct(p.cuenta, q.goal)}%)
+        </Link>
+        <span>Faltan {p.faltan.toLocaleString("es-CO")}</span>
+        {p.revision > 0 && (
+          <Link to={link(q, "revision")} className="text-amber-700 hover:underline dark:text-amber-300">
+            {p.revision} en revisión
+          </Link>
         )}
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <Field label="Nombre" help="Cómo aparece en la liquidación. Ejemplo: «Encuesta efectiva estrato 3».">
-            <input className={inputClass} maxLength={255} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          </Field>
-          <Field label="Valor por unidad" help="En pesos, sin puntos. Se multiplica por las unidades.">
-            <NumberField value={value} onChange={setValue} min={0} decimals={2} placeholder="12000" className={inputClass} />
-          </Field>
-        </div>
-
-        {kind === "criteria" && syncing && (
-          <div className="space-y-4 rounded-xl border border-border bg-muted/30 p-4">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Elige la pregunta del cuestionario y la respuesta que activa este pago. Las preguntas vienen de la hoja de Drive del proyecto en Survey.
-            </p>
-            {!canUseCriteria ? (
-              <p className="text-xs text-amber-700 dark:text-amber-300">El proyecto aún no está en Survey: no hay preguntas para elegir.</p>
-            ) : lookupError ? (
-              <p className="text-xs text-red-600">{lookupError}</p>
-            ) : !questions ? (
-              <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Trayendo preguntas de Survey…
-              </p>
-            ) : questions.length === 0 ? (
-              <p className="text-xs text-amber-700 dark:text-amber-300">El proyecto no tiene preguntas en Survey. Survey las carga desde la hoja de Drive del proyecto.</p>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Field label="Pregunta">
-                    <DropdownSelect value={q1} onChange={(v) => { setQ1(v); setA1(""); }} options={questionOptions(q2)} />
-                  </Field>
-                  <Field label="Respuesta que paga">
-                    <DropdownSelect value={a1} onChange={setA1} options={answerOptions(answers1, a1, segment?.answerLabel ?? null)} />
-                  </Field>
-                </div>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                  <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600" checked={useSecond} onChange={(e) => setUseSecond(e.target.checked)} />
-                  Agregar un segundo criterio (deben cumplirse los dos)
-                </label>
-                {useSecond && (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <Field label="Segunda pregunta">
-                      <DropdownSelect value={q2} onChange={(v) => { setQ2(v); setA2(""); }} options={questionOptions(q1)} />
-                    </Field>
-                    <Field label="Respuesta">
-                      <DropdownSelect value={a2} onChange={setA2} options={answerOptions(answers2, a2, segment?.answerAddLabel ?? null)} />
-                    </Field>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+        {p.sobrecuota > 0 && (
+          <Link to={link(q, "sobrecuota")} className="text-orange-700 hover:underline dark:text-orange-300">
+            {p.sobrecuota} sobrecuota
+          </Link>
         )}
+        {p.no_valida > 0 && <span>{p.no_valida} no válidas</span>}
+      </p>
+    </div>
+  );
+}
 
-        <Segmented<Sample>
-          label="¿Cuenta para la muestra?"
-          hint={
-            sample === "yes"
-              ? "Sí: sus unidades se cuentan como encuestas hechas y bajan la muestra restante."
-              : sample === "no"
-                ? "No: se paga como otro concepto, sin contar como encuesta (lo normal en un bono)."
-                : "Elige Sí si cada unidad es una encuesta realizada."
-          }
-          value={sample}
-          onChange={setSample}
-          options={[
-            { value: "unset", label: "Sin definir" },
-            { value: "yes", label: "Sí" },
-            { value: "no", label: "No" },
-          ]}
-        />
-
-        <Field label="¿A quién aplica?" help={CONTRACT_TYPES.find((c) => c.value === contractType)?.help}>
-          <DropdownSelect value={contractType} onChange={setContractType} options={CONTRACT_TYPES.map(({ value, label }) => ({ value, label }))} />
-        </Field>
-
-        <Field label="Descripción" help="Opcional. Una nota para quien liquida: cuándo aplica, condiciones, etc.">
-          <textarea className={inputClass} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
-        </Field>
-
-        <div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-[11px] text-muted-foreground">
-            {missing.length ? <span className="text-amber-700 dark:text-amber-300">Falta {missing.join(", ")}.</span> : value != null ? `Cada unidad paga ${money(value)}.` : ""}
-          </p>
-          <div className="flex justify-end gap-2">
-            <button type="button" className={secondaryButton} onClick={onClose} disabled={saving}>
-              Cancelar
-            </button>
-            <button type="submit" className={primaryButton} disabled={saving || missing.length > 0}>
-              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {segment ? "Guardar cambios" : "Crear segmento"}
-            </button>
-          </div>
+function QuotaEditor({ cfg, initial, onClose, onSave }: { cfg: QualityConfig; initial?: Quota; onClose: () => void; onSave: (b: { name: string; goal: number; tariff: number | null; rule: QualityRule }) => Promise<void> }) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [goal, setGoal] = useState<number | null>(initial?.goal ?? null);
+  const [tariff, setTariff] = useState<number | null>(initial?.tariff ?? null);
+  const [rule, setRule] = useState<QualityRule>(initial?.rule ?? EMPTY_RULE);
+  const [busy, setBusy] = useState(false);
+  const ok = !!name.trim() && !!goal && goal >= 1 && ruleComplete(cfg, rule);
+  return (
+    <ModalShell title={initial ? "Editar segmento" : "Nuevo segmento"} onClose={onClose} busy={busy} wide>
+      <div className="space-y-4 p-5">
+        <div className="grid gap-3 sm:grid-cols-[1fr_8rem_10rem]">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-foreground">Nombre</span>
+            <input className={inputClass} value={name} maxLength={160} placeholder="Ej.: Bogotá · estrato 1-2" onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-foreground">Meta</span>
+            <NumberField value={goal} min={1} decimals={0} onChange={setGoal} placeholder="120" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-foreground">Tarifa (opcional)</span>
+            <NumberField value={tariff} min={0} decimals={0} onChange={setTariff} placeholder="$ por encuesta" />
+          </label>
         </div>
-      </form>
+        <RuleConditions cfg={cfg} rule={rule} onChange={setRule} intro="Cuentan las encuestas que cumplan" />
+        <div className="flex justify-end gap-2 border-t border-border pt-3">
+          <button type="button" className={secondaryButton} onClick={onClose} disabled={busy}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className={primaryButton}
+            disabled={busy || !ok}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSave({ name: name.trim(), goal: goal!, tariff, rule });
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Guardar
+          </button>
+        </div>
+      </div>
     </ModalShell>
   );
 }
 
-function Field({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
-  return (
-    <div>
-      <span className="mb-1 block text-xs font-medium text-foreground">{label}</span>
-      {children}
-      {help && <span className="mt-1 block text-[11px] leading-relaxed text-muted-foreground">{help}</span>}
+/** Cuota cruzada: dos dimensiones (campo + valores) y la meta de cada celda. */
+function GridEditor({
+  cfg,
+  onClose,
+  onSave,
+}: {
+  cfg: QualityConfig;
+  onClose: () => void;
+  onSave: (b: { name: string; goal: number; tariff: number | null; rows: QuotaGridDimension; cols: QuotaGridDimension }) => Promise<void>;
+}) {
+  const fieldOptions = useRuleFieldOptions(cfg);
+  const [name, setName] = useState("");
+  const [goal, setGoal] = useState<number | null>(null);
+  const [tariff, setTariff] = useState<number | null>(null);
+  const [rows, setRows] = useState<QuotaGridDimension>({ field: "dato:municipio", items: [{ label: "", values: "" }] });
+  const [cols, setCols] = useState<QuotaGridDimension>({ field: "dane:estrato", items: [{ label: "Estrato 1-2", values: "1, 2" }, { label: "Estrato 3-4", values: "3, 4" }, { label: "Estrato 5-6", values: "5, 6" }] });
+  const [busy, setBusy] = useState(false);
+  const filled = (d: QuotaGridDimension) => !!d.field && d.items.some((x) => x.values.trim());
+  const cells = rows.items.filter((x) => x.values.trim()).length * cols.items.filter((x) => x.values.trim()).length;
+  const ok = !!name.trim() && !!goal && goal >= 1 && filled(rows) && filled(cols);
+  const Dim = ({ title, d, set }: { title: string; d: QuotaGridDimension; set: (d: QuotaGridDimension) => void }) => (
+    <div className="space-y-2 rounded-lg border border-border p-3">
+      <p className="text-xs font-semibold text-foreground">{title}</p>
+      <DropdownSelect value={d.field} onChange={(v) => set({ ...d, field: v })} options={[{ value: "", label: "Elige el campo o dato" }, ...fieldOptions]} />
+      <ul className="space-y-1.5">
+        {d.items.map((it, i) => (
+          <li key={i} className="flex items-center gap-1.5">
+            <input
+              className={`${inputClass} w-32 text-xs`}
+              placeholder="Nombre"
+              value={it.label}
+              onChange={(e) => set({ ...d, items: d.items.map((x, k) => (k === i ? { ...x, label: e.target.value } : x)) })}
+            />
+            <input
+              className={`${inputClass} flex-1 text-xs`}
+              placeholder="Valores, separados por coma"
+              value={it.values}
+              onChange={(e) => set({ ...d, items: d.items.map((x, k) => (k === i ? { ...x, values: e.target.value } : x)) })}
+            />
+            {d.items.length > 1 && (
+              <button type="button" aria-label="Quitar valor" className="rounded-md p-1 text-muted-foreground hover:bg-muted" onClick={() => set({ ...d, items: d.items.filter((_, k) => k !== i) })}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className={secondaryButton} onClick={() => set({ ...d, items: [...d.items, { label: "", values: "" }] })}>
+        <Plus className="h-3.5 w-3.5" /> Valor
+      </button>
     </div>
+  );
+  return (
+    <ModalShell title="Cuota cruzada" onClose={onClose} busy={busy} wide>
+      <div className="space-y-4 p-5">
+        <div className="grid gap-3 sm:grid-cols-[1fr_8rem_10rem]">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-foreground">Nombre</span>
+            <input className={inputClass} value={name} maxLength={160} placeholder="Ej.: Ciudad × estrato" onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-foreground">Meta por celda</span>
+            <NumberField value={goal} min={1} decimals={0} onChange={setGoal} placeholder="30" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-foreground">Tarifa (opcional)</span>
+            <NumberField value={tariff} min={0} decimals={0} onChange={setTariff} placeholder="$ por encuesta" />
+          </label>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {Dim({ title: "Filas", d: rows, set: setRows })}
+          {Dim({ title: "Columnas", d: cols, set: setCols })}
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          Se crea una celda por cada combinación ({cells} celdas), cada una con la meta indicada; luego ajustas la meta de cada celda. Para el estrato usa «DANE · Estrato predominante».
+        </p>
+        <div className="flex justify-end gap-2 border-t border-border pt-3">
+          <button type="button" className={secondaryButton} onClick={onClose} disabled={busy}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className={primaryButton}
+            disabled={busy || !ok}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSave({ name: name.trim(), goal: goal!, tariff, rows, cols });
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Crear {cells} celdas
+          </button>
+        </div>
+      </div>
+    </ModalShell>
   );
 }

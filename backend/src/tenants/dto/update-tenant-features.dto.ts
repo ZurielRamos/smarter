@@ -19,4 +19,6 @@ export class UpdateTenantFeaturesDto {
   estudios?: boolean;
   /** Sincroniza las empresas `client` de esta cuenta organización con Survey. Solo cuentas organización. */
   surveySync?: boolean;
+  /** Organización Research: sus personas de la base central tienen estados (Nuevo, Activo, Bloqueado…). Solo cuentas organización. */
+  research?: boolean;
 }

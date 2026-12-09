@@ -8,7 +8,7 @@ import { ConflictCode, SurveySyncConflict } from './entities/survey-sync-conflic
 import { SurveySyncCursor } from './entities/survey-sync-cursor.entity';
 import { OutboxEntity, OutboxOp } from './entities/survey-sync-outbox.entity';
 import { SurveyProjectSync } from './survey-project-sync';
-import { SurveySegmentSync } from './survey-segment-sync';
+import { SurveySegmentSync, segmentsSyncEnabled } from './survey-segment-sync';
 import { SurveyContactSync } from './survey-contact-sync';
 import { SurveyMembershipSync } from './survey-membership-sync';
 import { ContactNetworkService } from '../contact-network/contact-network.service';
@@ -352,7 +352,7 @@ export class SurveySyncService {
       `SELECT survey_id FROM recruitment_project WHERE organization_tenant_id = $1 AND survey_id IS NOT NULL`,
       [tenantId],
     );
-    const segmentProjects = linked.map((p) => Number(p.survey_id));
+    const segmentProjects = segmentsSyncEnabled() ? linked.map((p) => Number(p.survey_id)) : [];
     try {
       const res = await this.post('/smarter_sync/batch_changes', {
         cursors: { organization: at('organization'), user: at('contact'), project: at('project'), membership: at('membership') },
@@ -660,6 +660,34 @@ export class SurveySyncService {
       headers: res.body.headers
         .filter((h: any) => typeof h?.letter === 'string' && String(h.header ?? '').trim() !== '')
         .map((h: any) => ({ letter: String(h.letter), header: String(h.header) })),
+    };
+  }
+
+  /**
+   * Pestañas de una hoja de Google (las lee Survey con su cuenta de servicio). Sin `sheetId`, la hoja que ya
+   * usan los proyectos de Survey.
+   */
+  async sheetTabs(sheetId?: string | null): Promise<{
+    sheetId: string;
+    title: string;
+    tabs: { title: string; index: number; rows: number | null; projects: { id: number; nombre: string }[] }[];
+    knownSheets: { sheetId: string; projects: number }[];
+  }> {
+    const res = await this.post('/smarter_sync/sheet_tabs', sheetId ? { sheet_id: sheetId } : {});
+    if (res.status !== 200 || res.body?.ok !== true || !Array.isArray(res.body.tabs)) {
+      const msg = res.body?.message ? String(res.body.message) : `Survey respondió ${res.status}`;
+      throw new ServiceUnavailableException(`No se pudieron leer las pestañas: ${msg}`);
+    }
+    return {
+      sheetId: String(res.body.sheet_id),
+      title: String(res.body.title ?? ''),
+      tabs: res.body.tabs.map((t: any) => ({
+        title: String(t.title),
+        index: Number(t.index),
+        rows: t.rows === null || t.rows === undefined ? null : Number(t.rows),
+        projects: Array.isArray(t.projects) ? t.projects.map((p: any) => ({ id: Number(p.id), nombre: String(p.nombre) })) : [],
+      })),
+      knownSheets: Array.isArray(res.body.known_sheets) ? res.body.known_sheets.map((k: any) => ({ sheetId: String(k.sheet_id), projects: Number(k.projects) })) : [],
     };
   }
 

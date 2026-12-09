@@ -544,6 +544,13 @@ export function AdminAccountDetail() {
             </button>
           </div>
           {tenant.isOrganization && tenantId && (
+            <ResearchSwitch
+              tenantId={tenantId}
+              enabled={tenant.features?.research === true}
+              onChange={(features) => setTenant((prev) => (prev ? { ...prev, features } : prev))}
+            />
+          )}
+          {tenant.isOrganization && tenantId && (
             <SurveySyncCard
               tenantId={tenantId}
               features={tenant.features}
@@ -1016,6 +1023,42 @@ export function AdminAccountDetail() {
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+/** Organización Research: sus personas de la base central tienen estados (Nuevo, Activo, Bloqueado…). */
+function ResearchSwitch({ tenantId, enabled, onChange }: { tenantId: string; enabled: boolean; onChange: (features: any) => void }) {
+  const [saving, setSaving] = useState(false);
+  const toggle = async () => {
+    setSaving(true);
+    try {
+      const { data } = await api.patch<{ features: any }>(`/tenants/${tenantId}/features`, { research: !enabled });
+      onChange(data.features);
+      toast.success(!enabled ? "Organización Research activada: sus estados se crean en unos minutos" : "Organización Research desactivada");
+    } catch {
+      toast.error("No se pudo actualizar");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="mt-3 flex items-center justify-between rounded-lg border border-border bg-muted/50 p-3">
+      <div className="min-w-0 pr-2">
+        <p className="text-sm font-medium text-foreground">Organización Research</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">Las personas de su base central tienen estados (Nuevo, Activo, Bloqueado…) que la organización configura.</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label="Organización Research"
+        disabled={saving}
+        onClick={toggle}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${enabled ? "bg-brand-600" : "bg-gray-300 dark:bg-gray-600"}`}
+      >
+        <span className={`inline-block h-4 w-4 transform rounded-full bg-card shadow-sm transition-transform ${enabled ? "translate-x-6" : "translate-x-1"}`} />
+      </button>
     </div>
   );
 }

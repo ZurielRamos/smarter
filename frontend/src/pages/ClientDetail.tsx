@@ -1,6 +1,6 @@
-import { useEffect, useState, useRef } from "react";
+import { Fragment, useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, Mail, Phone, MapPin, Calendar, Tag, MessageSquare, Camera, MoreHorizontal, StickyNote, Plus, Trash2, User, ArrowRightLeft, UserPlus, Send, Pencil, Clock, ShoppingCart, CalendarCheck, Presentation, Star, FileText, Zap, Workflow, CheckCircle2, X, GraduationCap, Trophy, Loader2 } from "lucide-react";
+import { ArrowLeft, Mail, Phone, MapPin, Calendar, Tag, MessageSquare, Camera, MoreHorizontal, StickyNote, Plus, Trash2, User, ArrowRightLeft, UserPlus, Send, Pencil, Clock, ShoppingCart, CalendarCheck, Presentation, Star, FileText, Zap, Workflow, CheckCircle2, X, GraduationCap, Trophy, Loader2, ChevronDown } from "lucide-react";
 import { getRecordCourses, type RecordCoursesResult } from "@/services/cursos";
 import { WhatsAppIcon, MessengerIcon, InstagramIcon, FormIcon } from "@/components/ChannelIcons";
 import { getClient, getConversationsByRecord, getNotes, deleteNote, getActivities, getInboxes, getContactEvents, createContactEvent, deleteContactEvent, getCustomFields, getFlowSubmissionsByRecord } from "@/services/api";
@@ -9,6 +9,9 @@ import { FlowSubmissionModal } from "@/components/flow-builder/FlowSubmissionMod
 import { ContactOriginCard } from "@/components/ContactOriginCard";
 import { ContactCompanies } from "@/pages/empresas/ContactCompanies";
 import { ContactNetworkCard } from "@/components/contact-network/ContactNetworkCard";
+import { ContactEncuestas } from "@/pages/reclutamiento/ContactEncuestas";
+import { NetworkStatusCard } from "@/components/contact-network/NetworkStatusCard";
+import { ContactScore, NetworkScoreCard } from "@/pages/reclutamiento/ContactScore";
 
 import { ATTRIBUTION_FIELD_KEYS, ATTRIBUTION_GROUP, isUuid } from "@/lib/attribution-fields";
 import { useAuth } from "@/context/AuthContext";
@@ -214,6 +217,11 @@ export function ClientDetail() {
   const tenantId = currentRole?.tenantId || "";
   const cursosEnabled = !!currentRole?.tenant?.features?.cursos;
   const companiesEnabled = !!currentRole?.tenant?.features?.companies;
+  // En las cuentas de reclutamiento lo principal es el trabajo de la persona en el proyecto: sus datos van contraídos.
+  const recruitmentEnabled = !!currentRole?.tenant?.features?.reclutamiento;
+  // Organización Research: cada persona de la base central tiene su estado en la red.
+  const researchOrg = !!currentRole?.tenant?.isOrganization && currentRole?.tenant?.features?.research === true;
+  const canEditNetworkStatus = !!user?.isSuperAdmin || currentRole?.role === "owner" || currentRole?.role === "admin";
   const [client, setClient] = useState<ClientRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
@@ -393,7 +401,7 @@ export function ClientDetail() {
         </div>
       ) : client ? (
         <div className="flex-1 overflow-y-auto px-8 py-6">
-          <div className="max-w-5xl grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6">
+          <div className={`${recruitmentEnabled ? "max-w-6xl" : "max-w-5xl"} grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6`}>
 
             {/* Left Column - Profile Card + Activity */}
             <div className="space-y-6">
@@ -813,8 +821,21 @@ export function ClientDetail() {
 
             {/* Right Column - Contact Info (agrupado según el esquema de campos) */}
             <div className="space-y-6">
-              {buildFieldGroups(customFields.length > 0 ? customFields : DEFAULT_FIELDS).map((group) => (
-                <InfoSection key={group.key} title={group.label}>
+              {researchOrg && tenantId && id && slug && <NetworkStatusCard tenantId={tenantId} slug={slug} recordId={id} canEdit={canEditNetworkStatus} />}
+              {currentRole?.tenant?.isOrganization && tenantId && id && <NetworkScoreCard tenantId={tenantId} recordId={id} />}
+              {(() => {
+                const groups = orderGroups(buildFieldGroups(customFields.length > 0 ? customFields : DEFAULT_FIELDS), recruitmentEnabled);
+                const encuestas = recruitmentEnabled && tenantId && id && slug ? <ContactEncuestas tenantId={tenantId} slug={slug} recordId={id} refreshKey={client?.updatedAt} /> : null;
+                // Reclutamiento primero, luego las encuestas de la persona, y después el resto de datos (contraídos).
+                return encuestas && !groups.some(isRecruitmentGroup) ? encuestas : null;
+              })()}
+              {orderGroups(buildFieldGroups(customFields.length > 0 ? customFields : DEFAULT_FIELDS), recruitmentEnabled).map((group) => (
+                <Fragment key={group.key}>
+                <InfoSection
+                  title={group.label}
+                  collapsible={recruitmentEnabled && !isRecruitmentGroup(group)}
+                  highlight={recruitmentEnabled && isRecruitmentGroup(group)}
+                >
                   {group.fields.map((field) => {
                     // La sección de etiquetas se renderiza con chips.
                     if (field.fieldKey === "tags") {
@@ -842,10 +863,17 @@ export function ClientDetail() {
                     return <InfoRow key={field.id} label={field.fieldLabel} value={formatFieldValue(field, client, inboxMap)} />;
                   })}
                 </InfoSection>
+                {recruitmentEnabled && isRecruitmentGroup(group) && tenantId && id && slug && (
+                  <>
+                    <ContactScore tenantId={tenantId} slug={slug} recordId={id} refreshKey={client?.updatedAt} />
+                    <ContactEncuestas tenantId={tenantId} slug={slug} recordId={id} refreshKey={client?.updatedAt} />
+                  </>
+                )}
+                </Fragment>
               ))}
 
               {/* Timestamps */}
-              <InfoSection title="Fechas">
+              <InfoSection title="Fechas" collapsible={recruitmentEnabled}>
                 <InfoRow label="Último contacto" value={client.lastContactAt ? new Date(client.lastContactAt).toLocaleString("es-CO") : null} />
                 <InfoRow label="Última actividad" value={client.lastActivityAt ? new Date(client.lastActivityAt).toLocaleString("es-CO") : null} />
                 <InfoRow label="Creado" value={new Date(client.createdAt).toLocaleString("es-CO")} />
@@ -1043,13 +1071,33 @@ function ActionButton({ icon: Icon, label, onClick }: { icon: React.ElementType;
   );
 }
 
-function InfoSection({ title, children }: { title: string; children: React.ReactNode }) {
+/** Grupo de campos «Reclutamiento» (estado en el proyecto, contrato…). */
+function isRecruitmentGroup(g: { key: string; label: string }) {
+  return g.key.toLowerCase() === "reclutamiento" || g.label.toLowerCase() === "reclutamiento";
+}
+
+/** En cuentas de reclutamiento, el grupo «Reclutamiento» va primero. */
+function orderGroups<T extends { key: string; label: string }>(groups: T[], recruitment: boolean): T[] {
+  if (!recruitment) return groups;
+  return [...groups.filter(isRecruitmentGroup), ...groups.filter((g) => !isRecruitmentGroup(g))];
+}
+
+/** Sección de datos del contacto. `collapsible`: empieza contraída y se abre con un clic; `highlight`: destacada. */
+function InfoSection({ title, children, collapsible = false, highlight = false }: { title: string; children: React.ReactNode; collapsible?: boolean; highlight?: boolean }) {
+  const [open, setOpen] = useState(!collapsible);
   return (
-    <div className="bg-card rounded-xl border border-border overflow-hidden">
-      <div className="px-5 py-3 border-b border-border">
-        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-      </div>
-      <div className="px-5">{children}</div>
+    <div className={`rounded-xl overflow-hidden ${highlight ? "border-2 border-brand-300 bg-brand-50/40 dark:border-brand-800 dark:bg-brand-950/20" : "bg-card border border-border"}`}>
+      {collapsible ? (
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={`flex w-full items-center justify-between px-5 py-3 text-left hover:bg-muted/50 ${open ? "border-b border-border" : ""}`}>
+          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+          <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+      ) : (
+        <div className="px-5 py-3 border-b border-border">
+          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        </div>
+      )}
+      {open && <div className="px-5">{children}</div>}
     </div>
   );
 }

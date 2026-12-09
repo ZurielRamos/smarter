@@ -192,7 +192,7 @@ export class CampaignsService {
     if (campaign.listId) {
       const clients = await this.getListRecords(campaign.listId, campaign.tenantId, campaign.channel);
       // Static lists fetch by IDs without SQL consent filter; enforce it here.
-      return this.filterByConsent(clients, campaign.channel);
+      return this.withoutBlocked(this.filterByConsent(clients, campaign.channel));
     }
     return this.buildSegmentQuery(campaign.segments || [], campaign.tenantId, campaign.channel).getMany();
   }
@@ -206,6 +206,11 @@ export class CampaignsService {
    *   - sms / llamada               → sin restricción de opt-in
    */
   private applyConsentFilter(qb: SelectQueryBuilder<ClientRecord>, channel?: string | null): void {
+    // Red de contactos: la persona central (o el contacto, si es de la organización) bloqueada no recibe campañas.
+    qb.andWhere(
+      `NOT EXISTS (SELECT 1 FROM clients nb WHERE nb.id = coalesce(client.master_record_id, client.id)
+         AND (coalesce((nb.custom_data ->> 'red_bloquea')::boolean, false) OR nb.custom_data -> 'survey' ->> 'recomendado' = '3'))`,
+    );
     if (channel === 'whatsapp') {
       qb.andWhere('client.opt_in_whatsapp = true');
     } else if (channel === 'email' || channel === 'email_transaccional') {
@@ -225,6 +230,19 @@ export class CampaignsService {
       return clients.filter((c) => c.optInEmail !== false);
     }
     return clients;
+  }
+
+  /** Quita los contactos cuya persona central está bloqueada (estado de la red o «No contactar» en Survey). */
+  private async withoutBlocked(clients: ClientRecord[]): Promise<ClientRecord[]> {
+    if (!clients.length) return clients;
+    const blocked: { id: string }[] = await this.clientRepository.query(
+      `SELECT c.id FROM clients c JOIN clients nb ON nb.id = coalesce(c.master_record_id, c.id)
+        WHERE c.id = ANY($1::uuid[]) AND (coalesce((nb.custom_data ->> 'red_bloquea')::boolean, false) OR nb.custom_data -> 'survey' ->> 'recomendado' = '3')`,
+      [clients.map((c) => c.id)],
+    );
+    if (!blocked.length) return clients;
+    const out = new Set(blocked.map((b) => b.id));
+    return clients.filter((c) => !out.has(c.id));
   }
 
   private async getListRecordCount(listId: string, tenantId?: string, channel?: string | null): Promise<number> {

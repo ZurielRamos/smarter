@@ -201,6 +201,32 @@ suite('Red de contactos (PostgreSQL)', () => {
       expect(await get(master.id)).toMatchObject({ fullName: 'Luis Pérez' });
       expect((await members()).filter((m: any) => m.project_tenant_id === P1.id)).toHaveLength(1);
     });
+    it('sin cédula, se liga por correo (sin importar mayúsculas) y toma su nombre y cédula', async () => {
+      const master = await mk(ORG, { firstName: 'Marta', fullName: 'Marta Ríos', documentNumber: '3055', email: 'marta.rios@correo.co' } as any);
+      const lead = await mk(P1, { firstName: 'Mar', email: '  Marta.Rios@Correo.co ' } as any);
+      await drain();
+      expect(await get(lead.id)).toMatchObject({ masterRecordId: master.id, fullName: 'Marta Ríos', documentNumber: '3055' });
+      expect((await members()).filter((m: any) => m.project_tenant_id === P1.id)).toHaveLength(1);
+    });
+    it('con correo y sin cédula crea la persona central; el mismo correo en otro proyecto es la misma persona', async () => {
+      const a = await mk(P1, { firstName: 'Esperanza', email: 'esperanza@correo.co' } as any);
+      await drain();
+      const masterId = (await get(a.id)).masterRecordId;
+      expect(masterId).toBeTruthy();
+      expect(await get(masterId!)).toMatchObject({ tenantId: ORG.id, email: 'esperanza@correo.co' });
+      const b = await mk(P2, { firstName: 'Espe', email: 'ESPERANZA@correo.co' } as any);
+      await drain();
+      expect((await get(b.id)).masterRecordId).toBe(masterId);
+      expect(await records().count({ where: { tenantId: ORG.id } })).toBe(1);
+    });
+    it('no se liga por correo a una persona central con otra cédula', async () => {
+      const other = await mk(ORG, { firstName: 'Otro', documentNumber: '7777', email: 'compartido@correo.co' } as any);
+      const local = await mk(P1, { firstName: 'Yo', documentNumber: '8888', email: 'compartido@correo.co' } as any);
+      await drain();
+      const m = (await get(local.id)).masterRecordId!;
+      expect(m).not.toBe(other.id);
+      expect(await get(m)).toMatchObject({ documentNumber: '8888' });
+    });
     it('no se liga por teléfono a una persona central con otra cédula, y sin cédula no crea personas', async () => {
       await mk(ORG, { firstName: 'Luis', documentNumber: '2044', phone: '3005556666' } as any);
       const other = await mk(P1, { firstName: 'Otra', documentNumber: '9999', phone: '3005556666' } as any);

@@ -1,3 +1,4 @@
+import { GoogleSheetsService, parseSheetId } from '../google-sheets/google-sheets.service';
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
@@ -91,6 +92,7 @@ export class ProjectService {
     @InjectRepository(Organization) private readonly orgs: Repository<Organization>,
     private readonly media: MediaStorageService,
     @Optional() private readonly surveySync?: SurveySyncService,
+    @Optional() private readonly google?: GoogleSheetsService,
   ) {}
 
   /** Configuración del proyecto de la cuenta; si aún no se ha guardado, valores vacíos. */
@@ -268,6 +270,35 @@ export class ProjectService {
       throw new BadRequestException('La organización de este proyecto no sincroniza con Survey');
     }
     return this.surveySync.projects.listSurveyProjects();
+  }
+
+  /**
+   * Pestañas de la hoja de Google (Smarter la lee directamente). Sin id, la hoja que más usan los proyectos.
+   * Cada pestaña indica qué proyectos la usan.
+   */
+  async sheetTabs(tenantId: string, rawSheetId?: string) {
+    const project = await this.repo.findOne({ where: { tenantId } });
+    if (!project) throw new BadRequestException('Guarda primero el proyecto');
+    if (!this.google?.enabled) throw new BadRequestException('Smarter no tiene configurado el acceso a Google Sheets (GOOGLE_SERVICE_ACCOUNT_JSON)');
+    const known: { drive_id: string; n: number }[] = await this.repo.query(
+      `SELECT drive_id, count(*)::int AS n FROM recruitment_project WHERE coalesce(drive_id, '') <> '' GROUP BY drive_id ORDER BY max(updated_at) DESC`,
+    );
+    const raw = (rawSheetId ?? '').trim() || project.driveId?.trim() || known[0]?.drive_id || '';
+    if (!raw) throw new BadRequestException('Indica el id de la hoja');
+    const book = await this.google.tabs(parseSheetId(raw));
+    const users = await this.repo.find({ where: { driveId: book.sheetId }, select: { id: true, name: true, surveyId: true, sheetIndex: true } });
+    return {
+      sheetId: book.sheetId,
+      title: book.title,
+      tabs: book.tabs.map((t) => ({
+        title: t.title,
+        index: t.index,
+        rows: t.rows,
+        projects: users.filter((u) => (u.sheetIndex ?? '').trim() === t.title).map((u) => ({ id: u.surveyId ?? 0, nombre: u.name })),
+      })),
+      knownSheets: known.map((k) => ({ sheetId: k.drive_id, projects: k.n })),
+      serviceEmail: this.google.serviceEmail,
+    };
   }
 
   /** Vincula el proyecto con uno existente de Survey; los datos de Survey reemplazan los de aquí. */

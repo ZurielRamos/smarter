@@ -10,6 +10,7 @@ import type { ClientRecord, RecordListItem, CustomField } from "@/services/api";
 import { ATTRIBUTION_FIELDS, platformLabel, isUuid } from "@/lib/attribution-fields";
 import { useAuth } from "@/context/AuthContext";
 import { KanbanView } from "./KanbanView";
+import { contactNetworkApi, type NetworkStatusDef } from "@/services/contactNetwork";
 import { FilterPanel, isFilterComplete } from "./FilterPanel";
 import type { FilterCondition } from "./FilterPanel";
 
@@ -83,6 +84,9 @@ export function Clients() {
   const { user } = useAuth();
   const tenantRole = user?.tenantRoles.find((tr) => tr.tenant.slug === slug);
   const tenantId = tenantRole?.tenantId || "";
+  // Organización Research: el tablero agrupa por el estado de la persona en la red (no por el estado CRM).
+  const researchOrg = !!tenantRole?.tenant?.isOrganization && tenantRole?.tenant?.features?.research === true;
+  const NETWORK_FIELD = "custom_estado_red";
 
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -142,8 +146,19 @@ export function Clients() {
   });
   // Campo elegido para agrupar el tablero.
   const [kanbanFieldPref, setKanbanField] = useState<string>(() => {
-    return localStorage.getItem(`kanbanField_${slug}`) || "status";
+    const saved = localStorage.getItem(`kanbanField_${slug}`);
+    // En las organizaciones Research, por defecto el estado en la red.
+    if (researchOrg && (!saved || saved === "status")) return NETWORK_FIELD;
+    return saved || "status";
   });
+  const [networkStatuses, setNetworkStatuses] = useState<NetworkStatusDef[]>([]);
+  useEffect(() => {
+    if (!researchOrg || !tenantId) return;
+    contactNetworkApi
+      .statuses(tenantId)
+      .then((l) => setNetworkStatuses(l.statuses))
+      .catch(() => undefined);
+  }, [researchOrg, tenantId]);
   const [kanbanFieldOpen, setKanbanFieldOpen] = useState(false);
   const [kanbanVisibleColumns, setKanbanVisibleColumns] = useState<Record<string, string[]>>(() => {
     try {
@@ -446,6 +461,30 @@ export function Clients() {
 
   // Handler: move a client in kanban (update the field value)
   const handleKanbanMove = async (clientId: string, newValue: string, card?: ClientRecord): Promise<boolean | void> => {
+    // Estado en la red: los manuales se ponen como estado manual (con historial); los automáticos se calculan solos,
+    // salvo volver al automático de la persona (quita el manual).
+    if (researchOrg && kanbanField === NETWORK_FIELD) {
+      const target = networkStatuses.find((st) => st.label === newValue);
+      if (!target) return false;
+      try {
+        if (target.kind === "manual") {
+          await contactNetworkApi.setPersonStatus(tenantId, clientId, { statusKey: target.key });
+        } else {
+          const p = await contactNetworkApi.personStatus(tenantId, clientId);
+          if (!p.override || p.auto?.key !== target.key) {
+            toast.error(`«${target.label}» es automático: se calcula solo. Arrastra a un estado manual o abre el contacto.`);
+            return false;
+          }
+          await contactNetworkApi.setPersonStatus(tenantId, clientId, { statusKey: null });
+        }
+        setClients((prev) => prev.map((c) => (c.id === clientId ? { ...c, customData: { ...(c.customData || {}), estado_red: newValue } } : c)));
+        toast.success(`Contacto movido a "${newValue}"`);
+        return true;
+      } catch (e: any) {
+        toast.error(e?.response?.data?.message || "No se pudo cambiar el estado");
+        return false;
+      }
+    }
     const fieldKey = kanbanField.startsWith("custom_") ? kanbanField.replace("custom_", "") : kanbanField;
     const isCustom = kanbanField.startsWith("custom_");
 

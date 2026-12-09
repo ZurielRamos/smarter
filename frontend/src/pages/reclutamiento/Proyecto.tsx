@@ -26,6 +26,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { ModalShell, Segmented, Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 import { DropdownSelect } from "@/components/ui/dropdown-select";
 import { NumberField } from "@/components/ui/number-field";
+import { SheetTabPicker } from "./SheetTabPicker";
 import { COUNTRY_CODES } from "@/lib/country-codes";
 import {
   reclutamientoApi,
@@ -533,9 +534,7 @@ export function Proyecto() {
                 help={
                   !form.enabled
                     ? copy("Inhabilitado: en Survey deja de aparecer entre los proyectos activos.", "Inhabilitado: el proyecto queda inactivo.")
-                    : requiredMarks && settings.surveyStatus === 2
-                      ? "Habilitado, pero en Survey aún no tiene segmentos (tarifas por tipo de encuesta). Sin segmentos no se pueden crear periodos ni liquidaciones."
-                      : copy("Habilitado: el proyecto está activo en Survey.", "Habilitado: el proyecto está activo.")
+                    : copy("Habilitado: el proyecto está activo en Survey.", "Habilitado: el proyecto está activo.")
                 }
                 checked={form.enabled}
                 onChange={(v) => set("enabled", v)}
@@ -613,7 +612,7 @@ export function Proyecto() {
               icon={<Wallet className="h-4 w-4" />}
               title="4. Precios y bonos"
               description={copy(
-                "Texto informativo que Survey muestra al encuestador en el anexo del contrato y en el contrato firmado (PDF). No se usa para calcular las liquidaciones: esas salen de los segmentos del proyecto.",
+                "Texto informativo que Survey muestra al encuestador en el anexo del contrato y en el contrato firmado (PDF). No se usa para calcular pagos.",
                 "Texto informativo sobre lo que se paga a los encuestadores según su forma de trabajo. No se usa para calcular pagos.",
               )}
             >
@@ -678,8 +677,15 @@ export function Proyecto() {
                 >
                   <input className={inputClass} maxLength={255} value={form.driveId} placeholder="1AbC…xyz" onChange={(e) => set("driveId", driveIdFrom(e.target.value))} />
                 </Item>
-                <Item label="Nombre de la pestaña" help="La pestaña de la hoja que contiene las respuestas, tal como aparece abajo en Google Sheets.">
-                  <input className={inputClass} maxLength={255} value={form.sheetIndex} placeholder="Ejemplo: Respuestas" onChange={(e) => set("sheetIndex", e.target.value)} />
+                <Item label="Nombre de la pestaña" help={syncing ? "Las pestañas se leen de la hoja. Elige la que contiene las respuestas del estudio." : "La pestaña de la hoja que contiene las respuestas, tal como aparece abajo en Google Sheets."}>
+                  <SheetTabPicker
+                    tenantId={tenantId ?? ""}
+                    sheetId={form.driveId}
+                    value={form.sheetIndex}
+                    onChange={(tab) => set("sheetIndex", tab)}
+                    onUseSheet={(id) => set("driveId", id)}
+                    enabled={syncing}
+                  />
                 </Item>
               </div>
             </Section>

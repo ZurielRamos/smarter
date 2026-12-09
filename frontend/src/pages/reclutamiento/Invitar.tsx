@@ -173,6 +173,12 @@ export function Invitar() {
                 <p className="text-sm text-foreground">
                   <b>{fmt(preview.total)}</b> personas cumplen los filtros
                   {preview.alreadyInProject > 0 && <span className="text-muted-foreground"> · {fmt(preview.alreadyInProject)} ya están en este proyecto</span>}
+                  {preview.blocked > 0 && (
+                    <span className="text-red-700 dark:text-red-300" title="Su estado en la red bloquea (No contactar, Bloqueado…) o en Survey están como «No contactar»">
+                      {" "}
+                      · {fmt(preview.blocked)} no se invitan por su estado
+                    </span>
+                  )}
                 </p>
               ) : (
                 <p className="text-sm text-muted-foreground">Sin resultados</p>

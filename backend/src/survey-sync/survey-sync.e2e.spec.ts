@@ -1,3 +1,5 @@
+// Estas pruebas cubren la sincronización de segmentos, apagada por defecto.
+process.env.SURVEY_SEGMENTS_SYNC = 'true';
 import 'reflect-metadata';
 jest.mock('../etl/file-store.service', () => ({ FileStoreService: class FileStoreService {} }));
 jest.mock('../etl/etl.service', () => ({ EtlService: class EtlService {} }));

@@ -7,6 +7,10 @@ import { parseRecordFilters, type RecordFilter } from '../records/record-filters
 import { ContactNetworkService } from './contact-network.service';
 import { CampaignsService } from '../campaigns/campaigns.service';
 
+/** La persona central (alias) está bloqueada para invitaciones y campañas. */
+export const BLOCKED_SQL = (alias: string, yes: boolean) =>
+  `${yes ? '' : 'NOT '}(coalesce((${alias}.custom_data ->> 'red_bloquea')::boolean, false) OR coalesce(${alias}.custom_data -> 'survey' ->> 'recomendado', '') = '3')`;
+
 /** Máximo de personas por invitación (protege la base remota; con más, se pide afinar los filtros). */
 export const MAX_INVITE = 5000;
 const CHUNK = 200;
@@ -27,6 +31,8 @@ export const NETWORK_FIELD_KEYS = ['network.inProject', 'network.project', 'netw
 export interface InvitePreview {
   total: number;
   alreadyInProject: number;
+  /** Cumplen los filtros pero no se invitan: su estado en la red bloquea o en Survey están como «No contactar». */
+  blocked: number;
   sample: { id: string; fullName: string | null; documentNumber: string | null; phone: string | null; city: string | null; inProject: boolean }[];
 }
 
@@ -101,6 +107,7 @@ export class NetworkInviteService {
     const org = await this.organizationOf(projectTenantId);
     const qb = this.query(org.id, projectTenantId, rawFilters);
     const total = await qb.clone().getCount();
+    const blocked = await this.query(org.id, projectTenantId, rawFilters, { includeBlocked: true }).andWhere(BLOCKED_SQL('client', true)).getCount();
     const alreadyInProject = await qb.clone().andWhere(this.inProjectSql(true), { inviteProject: projectTenantId }).getCount();
     const rows = await qb
       .clone()
@@ -117,7 +124,7 @@ export class NetworkInviteService {
       city: c.city,
       inProject: rows.raw[i]?.in_project === true,
     }));
-    return { total, alreadyInProject, sample };
+    return { total, alreadyInProject, blocked, sample };
   }
 
   async invite(projectTenantId: string, rawFilters: unknown, listName?: string): Promise<InviteResult> {
@@ -210,13 +217,15 @@ export class NetworkInviteService {
   }
 
   /** Personas de la organización que cumplen los filtros (de contactos y de la red). */
-  private query(orgId: string, projectTenantId: string, rawFilters: unknown) {
+  private query(orgId: string, projectTenantId: string, rawFilters: unknown, opts: { includeBlocked?: boolean } = {}) {
     const filters = parseRecordFilters(rawFilters) ?? [];
     const own = filters.filter((f) => !f.field.startsWith('network.'));
     const net = filters.filter((f) => f.field.startsWith('network.'));
     const qb = this.records.filteredQuery(orgId, own);
     qb.setParameter('inviteProject', projectTenantId);
     net.forEach((f, i) => this.applyNetworkFilter(qb, f, `nf_${i}`));
+    // Estado que bloquea (No contactar, Bloqueado…) o «No contactar» en Survey: no se invita.
+    if (!opts.includeBlocked) qb.andWhere(BLOCKED_SQL('client', false));
     return qb;
   }
 

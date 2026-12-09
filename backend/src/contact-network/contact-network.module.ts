@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProjectMember } from './entities/project-member.entity';
 import { ContactSyncQueue } from './entities/contact-sync-queue.entity';
+import { NetworkStatus, NetworkStatusHistory, NetworkStatusOverride } from './entities/network-status.entity';
+import { NetworkStatusService } from './network-status.service';
 import { ContactNetworkService } from './contact-network.service';
 import { NetworkInviteService } from './network-invite.service';
 import { ContactNetworkWorker } from './contact-network.worker';
@@ -14,9 +16,9 @@ import { CampaignsModule } from '../campaigns/campaigns.module';
  * proyecto y membresías. Interruptor: CONTACT_NETWORK_ENABLED (encendido por defecto).
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([ProjectMember, ContactSyncQueue]), RecordsModule, CampaignsModule],
+  imports: [TypeOrmModule.forFeature([ProjectMember, ContactSyncQueue, NetworkStatus, NetworkStatusOverride, NetworkStatusHistory]), RecordsModule, CampaignsModule],
   controllers: [ContactNetworkController],
-  providers: [ContactNetworkService, ContactNetworkWorker, NetworkInviteService],
-  exports: [ContactNetworkService],
+  providers: [ContactNetworkService, ContactNetworkWorker, NetworkInviteService, NetworkStatusService],
+  exports: [ContactNetworkService, NetworkStatusService],
 })
 export class ContactNetworkModule {}

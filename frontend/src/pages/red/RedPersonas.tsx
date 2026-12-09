@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { GitMerge, Globe, Info, Loader2, Network, Search } from "lucide-react";
+import { GitMerge, Globe, Info, Loader2, Network, Search, Tags } from "lucide-react";
+import { STATUS_COLOR_CLASS, SURVEY_RATING_CLASS } from "@/services/contactNetwork";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -18,6 +19,7 @@ export function RedPersonas() {
   const { slug } = useParams();
   const { user } = useAuth();
   const tenantId = user?.tenantRoles.find((tr) => tr.tenant.slug === slug)?.tenant.id;
+  const research = user?.tenantRoles.find((tr) => tr.tenant.slug === slug)?.tenant.features?.research === true;
 
   const [q, setQ] = useState("");
   const [project, setProject] = useState("");
@@ -95,7 +97,12 @@ export function RedPersonas() {
           </h1>
           <p className="text-xs text-muted-foreground">La base central de encuestadores y en qué proyectos participa cada uno</p>
         </div>
-        <Link to={`/${slug}/red/portal`} className={`${secondaryButton} ml-auto`}>
+        {research && (
+          <Link to={`/${slug}/red/estados`} className={`${secondaryButton} ml-auto`}>
+            <Tags className="h-3.5 w-3.5" /> Estados
+          </Link>
+        )}
+        <Link to={`/${slug}/red/portal`} className={`${secondaryButton} ${research ? "" : "ml-auto"}`}>
           <Globe className="h-3.5 w-3.5" /> Portal de la organización
         </Link>
         <button type="button" className={secondaryButton} onClick={() => setConfirmMerge(true)} disabled={merge?.status === "running"}>
@@ -192,6 +199,12 @@ export function RedPersonas() {
                           {p.name || "Sin nombre"}
                         </Link>
                         {p.city && <p className="text-[11px] text-muted-foreground">{p.city}</p>}
+                        {(p.networkStatus || p.surveyRating) && (
+                          <span className="mt-1 flex flex-wrap gap-1">
+                            {p.networkStatus && <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${p.networkBlocked ? STATUS_COLOR_CLASS.red : STATUS_COLOR_CLASS.gray}`}>{p.networkStatus}</span>}
+                            {p.surveyRating && p.surveyRating !== "Normal" && <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${SURVEY_RATING_CLASS[p.surveyRating] ?? ""}`}>Survey: {p.surveyRating}</span>}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2 font-mono text-foreground">{p.documentNumber}</td>
                       <td className="px-3 py-2 text-muted-foreground">

@@ -147,6 +147,265 @@ export interface SheetComparisonRow {
   status: "match" | "mismatch" | "only_sheet" | "only_smarter" | "control";
 }
 
+export type QualitySeverity = "bloqueante" | "alerta" | "informativo";
+export type QualityOutcome = "pasa" | "alerta" | "falla" | "no_aplica";
+export type QualitySuggestion = "aprobada" | "revisar" | "anulada";
+export interface QualityCriterionDef {
+  type: string;
+  label: string;
+  description: string;
+  group: "geolocalizacion" | "encuestador" | "tiempo" | "personalizado";
+  needs: string[];
+  defaultSeverity: QualitySeverity;
+  params: { key: string; label: string; unit?: string; default: number; min: number; max: number }[];
+}
+export interface QualityRuleCondition {
+  column: string;
+  op: string;
+  value?: string;
+  /** Otra columna o dato del DANE con el que se compara (en lugar de value). */
+  ref?: string;
+}
+export interface QualityRule {
+  match: "all" | "any";
+  conditions: QualityRuleCondition[];
+}
+export interface QualityCriterion {
+  id: string;
+  type: string;
+  name: string | null;
+  label: string;
+  rule: QualityRule | null;
+  params: Record<string, number>;
+  severity: QualitySeverity;
+  enabled: boolean;
+  def: QualityCriterionDef | null;
+  /** Datos que le faltan en cada fuente. */
+  missing: Partial<Record<ResponseSource, string[]>>;
+}
+export type ResponseSource = "hoja" | "smarter";
+export const SOURCE_LABELS: Record<ResponseSource, string> = { hoja: "Hoja de Google", smarter: "Cuestionario Smarter" };
+export interface ResponseField {
+  key: string;
+  label: string;
+  source: ResponseSource;
+}
+export interface ResponseSourceInfo {
+  source: ResponseSource;
+  label: string;
+  detail: string;
+  rows: number;
+  syncedAt: string | null;
+  status: string;
+  error: string | null;
+}
+export type QualityMappings = Partial<Record<ResponseSource, Record<string, string | null | undefined>>>;
+export interface QualityConfig {
+  sources: ResponseSourceInfo[];
+  fields: ResponseField[];
+  mapping: QualityMappings;
+  suggestedMapping: QualityMappings;
+  mappingFields: { key: string; label: string }[];
+  catalog: QualityCriterionDef[];
+  templates: { key: string; label: string; description: string; types: string[]; added: number }[];
+  operators: { op: string; label: string; needsValue: boolean; allowsRef: boolean }[];
+  daneFields: { key: string; label: string }[];
+  /** Datos comunes a todas las fuentes («dato:estrato»…), leídos con la asignación de cada una. */
+  dataFields: { key: string; label: string }[];
+  criteria: QualityCriterion[];
+  summary: Partial<Record<QualitySuggestion, number>>;
+  evaluatedAt: string | null;
+  running: boolean;
+}
+export type ReviewEstado = "aprobada" | "anulada";
+export interface WorklistFilter {
+  suggestion?: string;
+  criterionId?: string;
+  outcome?: string;
+  review?: string;
+  source?: string;
+  quotaId?: string;
+  quotaState?: string;
+  cedula?: string;
+  q?: string;
+}
+export interface WorklistRow {
+  id: string;
+  source: ResponseSource;
+  sourceKey: string;
+  rowNumber: number | null;
+  values: Record<string, string>;
+  fecha: string | null;
+  encuestador: string | null;
+  municipio: string | null;
+  estrato: string | null;
+  lat: string | null;
+  lng: string | null;
+  geo: { match: string; distanciaM: number | null; municipio: string | null; comuna: string | null; estrato: number | null; estratoPct: number | null; manzana: string | null; hogares: number | null } | null;
+  outcomes: Record<string, { outcome: QualityOutcome; detail: string }>;
+  suggestion: QualitySuggestion | null;
+  fallas: number;
+  alertas: number;
+  review: { estado: ReviewEstado; note: string | null; by: string | null; at: string } | null;
+  /** Encuestador según su cédula: contacto del proyecto, de la base central o no registrado. */
+  surveyor: { cedula: string; where: "proyecto" | "central" | "no_registrado"; contactId: string | null; nombre: string | null; estado: string | null; tipoContrato: string | null } | null;
+  /** Por segmento (id): estado de la encuesta en él. */
+  quotas: Record<string, QuotaState>;
+}
+export interface Worklist {
+  sources: ResponseSourceInfo[];
+  fields: ResponseField[];
+  criteria: { id: string; type: string; label: string; severity: QualitySeverity }[];
+  counts: { suggestion: Record<QualitySuggestion, number>; review: { pendiente: number; aprobada: number; anulada: number }; source: Record<ResponseSource, number> };
+  /** Cifras de las encuestas que cumplen el filtro. */
+  filtered: { suggestion: Record<QualitySuggestion, number>; review: { pendiente: number; aprobada: number; anulada: number } };
+  evaluatedAt: string | null;
+  running: boolean;
+  total: number;
+  page: number;
+  pageSize: number;
+  rows: WorklistRow[];
+}
+export interface ContactResponses {
+  cedula: string | null;
+  total: number;
+  filtered: Worklist["filtered"] | null;
+  criteria: Worklist["criteria"];
+  quotas: { id: string; name: string }[];
+  rows: WorklistRow[];
+}
+export type QuotaState = "cuenta" | "sobrecuota" | "revision" | "no_valida";
+export type QuotaCountMode = "valida" | "revisor";
+export interface Quota {
+  id: string;
+  name: string;
+  goal: number;
+  rule: QualityRule;
+  tariff: number | null;
+  groupKey: string | null;
+  groupName: string | null;
+  cell: { row: string; col: string } | null;
+  dims: { name: string; value: string }[] | null;
+  progress: Record<QuotaState, number> & { faltan: number };
+}
+export interface QuotaList {
+  countMode: QuotaCountMode;
+  evaluatedAt: string | null;
+  quotas: Quota[];
+  totals: { goal: number; cuenta: number; sobrecuota: number; revision: number };
+}
+export interface QuotaGridDimension {
+  field: string;
+  items: { label: string; values: string }[];
+}
+export type DimensionMode = "igual" | "rango";
+export interface QuotaImportPreview {
+  fileName: string | null;
+  headers: string[];
+  rows: string[][];
+  suggestion: {
+    nameColumn: number | null;
+    goalColumn: number | null;
+    tariffColumn: number | null;
+    dimensions: { column: number; name: string; field: string; mode: DimensionMode; values: { label: string; value: string; count: number }[] }[];
+  };
+}
+export interface QuotaImportBody {
+  name: string;
+  replaceGroup?: string;
+  goalColumn: number;
+  tariffColumn: number | null;
+  nameColumn: number | null;
+  dimensions: { column: number; name: string; field: string; mode: DimensionMode; map: Record<string, string> }[];
+  rows: string[][];
+}
+export type ScoreDimension = "calidad" | "integridad" | "productividad" | "cuotas";
+export type ScoreWeights = Record<ScoreDimension, number>;
+export interface SurveyorScore {
+  cedula: string;
+  recordId: string | null;
+  name: string | null;
+  total: number;
+  valid: number;
+  days: number;
+  calidad: number | null;
+  integridad: number | null;
+  productividad: number | null;
+  cuotas: number | null;
+  general: number | null;
+  level: string;
+  lastAt: string | null;
+  computedAt: string;
+  /** Score general de hace una semana (para la tendencia). */
+  weekAgo: number | null;
+}
+export interface ScoreRanking {
+  weights: ScoreWeights;
+  levels: string[];
+  rows: SurveyorScore[];
+}
+export interface ContactScore {
+  cedula: string | null;
+  score: (Omit<SurveyorScore, "cedula" | "recordId" | "name" | "weekAgo">) | null;
+  history: { day: string; general: number | null; calidad: number | null; integridad: number | null; productividad: number | null; cuotas: number | null; total: number; level: string }[];
+  weights: ScoreWeights;
+}
+export interface NetworkScore {
+  cedula: string | null;
+  score: { general: number | null; level: string | null; calidad: number | null; integridad: number | null; productividad: number | null; cuotas: number | null; total: number; projects: number } | null;
+  projects: { projectName: string; projectSlug: string; total: number; valid: number; calidad: number | null; integridad: number | null; productividad: number | null; cuotas: number | null; general: number | null; level: string; lastAt: string | null }[];
+}
+export const SCORE_LABELS: Record<ScoreDimension, string> = { calidad: "Calidad", integridad: "Integridad", productividad: "Productividad", cuotas: "Aporte a cuotas" };
+export const scoringApi = {
+  ranking: async (tenantId: string) => (await api.get<ScoreRanking>(`/reclutamiento/${tenantId}/scores`)).data,
+  recompute: async (tenantId: string) => (await api.post<ScoreRanking>(`/reclutamiento/${tenantId}/scores/recompute`)).data,
+  setWeights: async (tenantId: string, weights: ScoreWeights) => (await api.put<ScoreRanking>(`/reclutamiento/${tenantId}/scores/weights`, { weights })).data,
+  contact: async (tenantId: string, recordId: string) => (await api.get<ContactScore>(`/reclutamiento/${tenantId}/scores/by-contact/${recordId}`)).data,
+  network: async (tenantId: string, recordId: string) => (await api.get<NetworkScore>(`/contact-network/${tenantId}/people/${recordId}/score`)).data,
+};
+export const quotasApi = {
+  template: async (tenantId: string) => (await api.get<Blob>(`/reclutamiento/${tenantId}/quotas/import/template`, { responseType: "blob" })).data,
+  importPreview: async (tenantId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return (await api.post<QuotaImportPreview>(`/reclutamiento/${tenantId}/quotas/import/preview`, form)).data;
+  },
+  importRows: async (tenantId: string, body: QuotaImportBody) => (await api.post<QuotaList & { imported: number }>(`/reclutamiento/${tenantId}/quotas/import`, body)).data,
+  list: async (tenantId: string) => (await api.get<QuotaList>(`/reclutamiento/${tenantId}/quotas`)).data,
+  create: async (tenantId: string, body: { name: string; goal: number; tariff: number | null; rule: QualityRule }) => (await api.post<QuotaList>(`/reclutamiento/${tenantId}/quotas`, body)).data,
+  update: async (tenantId: string, id: string, body: Partial<{ name: string; goal: number; tariff: number | null; rule: QualityRule }>) =>
+    (await api.put<QuotaList>(`/reclutamiento/${tenantId}/quotas/${id}`, body)).data,
+  remove: async (tenantId: string, id: string) => (await api.delete<QuotaList>(`/reclutamiento/${tenantId}/quotas/${id}`)).data,
+  removeGroup: async (tenantId: string, groupKey: string) => (await api.delete<QuotaList>(`/reclutamiento/${tenantId}/quotas/group/${groupKey}`)).data,
+  grid: async (tenantId: string, body: { name: string; goal: number; tariff: number | null; rows: QuotaGridDimension; cols: QuotaGridDimension }) =>
+    (await api.post<QuotaList>(`/reclutamiento/${tenantId}/quotas/grid`, body)).data,
+  setCountMode: async (tenantId: string, countMode: QuotaCountMode) => (await api.put<QuotaList>(`/reclutamiento/${tenantId}/quotas/settings`, { countMode })).data,
+};
+export const qualityApi = {
+  config: async (tenantId: string) => (await api.get<QualityConfig>(`/reclutamiento/${tenantId}/quality`)).data,
+  saveMapping: async (tenantId: string, source: ResponseSource, mapping: Record<string, string | null>) =>
+    (await api.put<QualityConfig>(`/reclutamiento/${tenantId}/quality/mapping`, { source, mapping })).data,
+  addCriterion: async (tenantId: string, body: { type: string; name?: string; rule?: QualityRule; severity?: QualitySeverity }) =>
+    (await api.post<QualityConfig>(`/reclutamiento/${tenantId}/quality/criteria`, body)).data,
+  applyTemplate: async (tenantId: string, key: string) => (await api.post<QualityConfig>(`/reclutamiento/${tenantId}/quality/templates/${key}`)).data,
+  updateCriterion: async (tenantId: string, id: string, body: { params?: Record<string, number>; severity?: QualitySeverity; enabled?: boolean; name?: string; rule?: QualityRule }) =>
+    (await api.put<QualityConfig>(`/reclutamiento/${tenantId}/quality/criteria/${id}`, body)).data,
+  removeCriterion: async (tenantId: string, id: string) => (await api.delete<QualityConfig>(`/reclutamiento/${tenantId}/quality/criteria/${id}`)).data,
+  evaluate: async (tenantId: string) => (await api.post<{ evaluated: number }>(`/reclutamiento/${tenantId}/quality/evaluate`)).data,
+  rows: async (tenantId: string, params: WorklistFilter & { page?: number; pageSize?: number }) => (await api.get<Worklist>(`/reclutamiento/${tenantId}/responses`, { params })).data,
+  byContact: async (tenantId: string, recordId: string) => (await api.get<ContactResponses>(`/reclutamiento/${tenantId}/responses/by-contact/${recordId}`)).data,
+  syncSources: async (tenantId: string) => (await api.post<{ smarterChanged: number }>(`/reclutamiento/${tenantId}/responses/sync`)).data,
+  review: async (tenantId: string, body: { rowIds?: string[]; filter?: WorklistFilter; estado: ReviewEstado | null; note?: string }) =>
+    (await api.post<{ updated: number }>(`/reclutamiento/${tenantId}/responses/review`, body)).data,
+  bySurveyor: async (tenantId: string) =>
+    (await api.get<{ column: string | null; rows: { encuestador: string; encuestas: number; anuladas: number; revisar: number; aprobadas: number }[] }>(`/reclutamiento/${tenantId}/quality/by-surveyor`)).data,
+};
+export interface SheetTabs {
+  sheetId: string;
+  title: string;
+  tabs: { title: string; index: number; rows: number | null; projects: { id: number; nombre: string }[] }[];
+  knownSheets: { sheetId: string; projects: number }[];
+}
 export interface FaqItem {
   question: string;
   answer: string;
@@ -194,6 +453,10 @@ export const reclutamientoApi = {
     (await api.put<ProjectSettings>(`/reclutamiento/${tenantId}/project`, input)).data,
   getProjectClients: async (tenantId: string) =>
     (await api.get<ProjectClientOption[]>(`/reclutamiento/${tenantId}/project/clients`)).data,
+  /** Pestañas de una hoja de Google (las lee Survey). Sin sheetId: la hoja que ya usan los proyectos de Survey. */
+  getSheetTabs: async (tenantId: string, sheetId?: string) =>
+    (await api.get<SheetTabs>(`/reclutamiento/${tenantId}/project/sheet-tabs`, { params: sheetId ? { sheetId } : {} })).data,
+  /** Copia de la hoja de Google en Smarter (tal como se ve en la hoja). */
   getSurveyProjects: async (tenantId: string) =>
     (await api.get<SurveyProjectOption[]>(`/reclutamiento/${tenantId}/project/survey-projects`)).data,
   linkSurveyProject: async (tenantId: string, surveyId: number) =>

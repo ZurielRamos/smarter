@@ -8,6 +8,11 @@ import { SurveySyncCursor } from './entities/survey-sync-cursor.entity';
 import type { ClaimedRow, SurveySyncService } from './survey-sync.service';
 
 const ENTITY = 'segment';
+/**
+ * Los segmentos ya no se sincronizan con Survey: en Smarter son las cuotas de la muestra (reclutamiento/quotas) y
+ * los de Survey no se tocan. El código queda por si se reactiva con SURVEY_SEGMENTS_SYNC=true.
+ */
+export const segmentsSyncEnabled = () => process.env.SURVEY_SEGMENTS_SYNC === 'true';
 
 export interface SurveyQuestion {
   id: number;
@@ -56,6 +61,7 @@ export class SurveySegmentSync {
 
   /** Encola un alta o cambio. Lo llama el subscriber, dentro de la transacción del cambio. */
   async enqueueSegment(em: EntityManager, seg: RecruitmentSegment): Promise<void> {
+    if (!segmentsSyncEnabled()) return;
     const project = await this.projectOf(em, seg);
     const orgId = project ? await this.core.projects.syncedOrgFor(project) : null;
     if (!orgId) return;
@@ -65,6 +71,7 @@ export class SurveySegmentSync {
 
   /** Encola el borrado de un segmento que ya existe en Survey. */
   async enqueueSegmentDeleted(em: EntityManager, seg: RecruitmentSegment): Promise<void> {
+    if (!segmentsSyncEnabled()) return;
     if (seg.surveyId == null) return;
     const project = await this.projectOf(em, seg);
     const orgId = project ? await this.core.projects.syncedOrgFor(project) : null;
@@ -73,6 +80,8 @@ export class SurveySegmentSync {
   }
 
   async send(row: ClaimedRow): Promise<void> {
+    // Pendientes de antes de apagarla: se descartan sin llamar a Survey.
+    if (!segmentsSyncEnabled()) return this.core.markSent(row);
     const repo = this.ds.getRepository(RecruitmentSegment);
     const seg = await repo.findOne({ where: { id: row.entityId }, withDeleted: true });
     if (!seg) return this.core.markSent(row);
@@ -132,6 +141,7 @@ export class SurveySegmentSync {
    * (vinculados durante esta misma lectura) se piden aparte, para no tomarlos como proyectos sin segmentos.
    */
   async pull(orgId: string, prefetched?: { projectIds: number[]; items: Record<string, unknown>[] }): Promise<number> {
+    if (!segmentsSyncEnabled()) return 0;
     const cursors = this.ds.getRepository(SurveySyncCursor);
     const cursor = (await cursors.findOne({ where: { tenantId: orgId, entity: ENTITY } })) ?? cursors.create({ tenantId: orgId, entity: ENTITY, since: '1970-01-01 00:00:00', afterId: 0 });
     try {
@@ -167,6 +177,7 @@ export class SurveySegmentSync {
 
   /** Trae los segmentos de un proyecto recién vinculado, sin esperar a la siguiente lectura. */
   async pullProject(orgId: string, project: RecruitmentProject): Promise<void> {
+    if (!segmentsSyncEnabled()) return;
     if (project.surveyId == null) return;
     const res = await this.core.post('/smarter_sync/segments', { proyecto_ids: [project.surveyId] });
     if (res.status !== 200 || res.body?.ok !== true || !Array.isArray(res.body.items)) return;
@@ -248,6 +259,7 @@ export class SurveySegmentSync {
 
   /** Encola los segmentos de los proyectos de la organización que Survey no tiene o que difieren. */
   async reconcile(orgId: string): Promise<number> {
+    if (!segmentsSyncEnabled()) return 0;
     const rows: RecruitmentSegment[] = await this.ds
       .getRepository(RecruitmentSegment)
       .createQueryBuilder('s')

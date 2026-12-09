@@ -23,7 +23,8 @@ suite('Cuestionario del proyecto (PostgreSQL)', () => {
   let svc: QuestionnaireService;
   let R: Tenant;
   let sheet: { letter: string; header: string }[];
-  const sync: any = { globalEnabled: true, sheetHeaders: async () => ({ sheet: 'Respuestas', headers: sheet }) };
+  const sync: any = { globalEnabled: true };
+  const google: any = { enabled: true, headers: async () => sheet };
 
   const letters = async () => (await svc.get(R.id)).columns.map((c) => `${c.letter}:${c.header}`);
   const addQuestion = async (name: string, header: string) => {
@@ -35,7 +36,7 @@ suite('Cuestionario del proyecto (PostgreSQL)', () => {
   beforeAll(async () => {
     db = await openTestDb();
     ds = db.ds;
-    svc = new QuestionnaireService(ds.getRepository(RecruitmentProject), ds.getRepository(RecruitmentQuestionnaireColumn), ds.getRepository(Survey), ds, sync);
+    svc = new QuestionnaireService(ds.getRepository(RecruitmentProject), ds.getRepository(RecruitmentQuestionnaireColumn), ds.getRepository(Survey), ds, sync, google);
     const t = ds.getRepository(Tenant);
     R = await t.save(t.create({ name: 'Pork', slug: 'pork', features: { reclutamiento: true } } as any) as unknown as Tenant);
   });

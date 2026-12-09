@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Network } from "lucide-react";
-import { contactNetworkApi, MEMBER_STATUS_LABEL, type RecordNetwork } from "@/services/contactNetwork";
+import { contactNetworkApi, MEMBER_STATUS_LABEL, STATUS_COLOR_CLASS, SURVEY_RATING_CLASS, type RecordNetwork } from "@/services/contactNetwork";
 
 /** Tarjeta del detalle de contacto: base central de la organización y proyectos de la persona. */
 export function ContactNetworkCard({ tenantId, recordId, refreshKey }: { tenantId: string; recordId: string; refreshKey?: unknown }) {
@@ -28,12 +28,19 @@ export function ContactNetworkCard({ tenantId, recordId, refreshKey }: { tenantI
       </h3>
       {data.role === "project" && !data.master && (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Este contacto aún no está en la base central. Se liga solo cuando tiene número de documento (cédula): escríbelo y en unos segundos aparecerá aquí.
+          Este contacto aún no está en la base central. Se liga solo cuando tiene cédula o correo: escribe uno de los dos y en unos segundos aparecerá aquí.
         </p>
+      )}
+      {data.role === "project" && data.master?.status && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          {data.master.status.label && <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_COLOR_CLASS[data.master.status.color] ?? STATUS_COLOR_CLASS.gray}`}>{data.master.status.label}</span>}
+          {data.master.status.surveyRating && <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${SURVEY_RATING_CLASS[data.master.status.surveyRating] ?? ""}`}>Survey: {data.master.status.surveyRating}</span>}
+          {data.master.status.blocks && <span className="text-[11px] font-medium text-red-700 dark:text-red-300">No se invita ni recibe campañas</span>}
+        </div>
       )}
       {data.role === "project" && data.master && (
         <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-          Es la misma persona de la base central de <b className="text-foreground">{data.master.organization?.name ?? "la organización"}</b> (cédula {data.master.documentNumber}). Si cambias sus datos personales aquí, se actualizan también en la base central y en los demás proyectos donde participa.
+          Es la misma persona de la base central de <b className="text-foreground">{data.master.organization?.name ?? "la organización"}</b> {data.master.documentNumber ? `(cédula ${data.master.documentNumber})` : ""}. Si cambias sus datos personales aquí, se actualizan también en la base central y en los demás proyectos donde participa.
         </p>
       )}
       {data.memberships.length > 0 && (

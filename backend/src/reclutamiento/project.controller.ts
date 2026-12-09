@@ -10,6 +10,7 @@ import { SegmentInput, SegmentsService } from './segments.service';
 import { QuestionnaireService } from './questionnaire.service';
 import { ReviewService } from './review/review.service';
 import { sheetToCsv } from './review/survey-sheet';
+import { SheetSyncService } from './sheet/sheet-sync.service';
 
 /** Configuración del proyecto de la cuenta (solo owner/admin con Reclutamiento activo). */
 @Controller('reclutamiento/:tenantId/project')
@@ -21,6 +22,7 @@ export class ProjectController {
     private readonly segments: SegmentsService,
     private readonly questionnaire: QuestionnaireService,
     private readonly review: ReviewService,
+    private readonly sheets: SheetSyncService,
   ) {}
 
   @Get()
@@ -29,8 +31,14 @@ export class ProjectController {
   }
 
   @Put()
-  save(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Body() body: ProjectSettingsInput, @Req() req: any) {
-    return this.project.save(tenantId, body ?? {}, !!req.user?.isSuperAdmin);
+  async save(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Body() body: ProjectSettingsInput, @Req() req: any) {
+    const before = await this.project.get(tenantId);
+    const saved = await this.project.save(tenantId, body ?? {}, !!req.user?.isSuperAdmin);
+    // Cambió la hoja o la pestaña: se trae la copia de la hoja (sin esperar).
+    if (saved.driveId && saved.sheetIndex && (saved.driveId !== before.driveId || saved.sheetIndex !== before.sheetIndex)) {
+      this.sheets.syncInBackground(tenantId);
+    }
+    return saved;
   }
 
   /** Clientes de la organización del proyecto, para elegir el cliente. */
@@ -40,6 +48,12 @@ export class ProjectController {
   }
 
   /** Proyectos de Survey para vincular (solo si la organización sincroniza). */
+  /** Pestañas de la hoja de Google: ?sheetId= (vacío = la hoja que ya usan los proyectos de Survey). */
+  @Get('sheet-tabs')
+  sheetTabs(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Query('sheetId') sheetId?: string) {
+    return this.project.sheetTabs(tenantId, sheetId);
+  }
+
   @Get('survey-projects')
   surveyProjects(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
     return this.project.surveyProjects(tenantId);

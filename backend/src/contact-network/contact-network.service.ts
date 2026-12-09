@@ -48,6 +48,12 @@ export const phoneKey = (phone: unknown, countryCode?: unknown): string | null =
   if (digits.length < 7) return null;
   return `${cc || '57'}${digits}`;
 };
+/** Clave de un correo: en minúsculas y sin espacios; null si no parece un correo. */
+export const emailKey = (value: unknown): string | null => {
+  const v = String(value ?? '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : null;
+};
+
 /** Últimos 7 dígitos del teléfono en SQL, para buscar candidatos (la comparación exacta es con `phoneKey`). */
 export const PHONE_TAIL_SQL = (col: string) => `right(regexp_replace(coalesce(${col}, ''), '\\D', '', 'g'), 7)`;
 const phoneTail = (key: string) => key.slice(-7);
@@ -236,7 +242,7 @@ export class ContactNetworkService implements OnModuleInit {
              OR (NEW.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}') IS DISTINCT FROM (OLD.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}')) THEN
           RETURN NEW;
         END IF;
-        IF NEW.document_number IS NULL AND NEW.master_record_id IS NULL AND coalesce(NEW.phone, '') = ''
+        IF NEW.document_number IS NULL AND NEW.master_record_id IS NULL AND coalesce(NEW.phone, '') = '' AND coalesce(NEW.email, '') = ''
            AND coalesce(NEW.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}', '') = '' THEN RETURN NEW; END IF;
         IF EXISTS (SELECT 1 FROM tenants t WHERE t.id = NEW.tenant_id AND t.is_organization)
            OR EXISTS (SELECT 1 FROM recruitment_project p WHERE p.tenant_id = NEW.tenant_id AND p.organization_tenant_id IS NOT NULL) THEN
@@ -362,14 +368,15 @@ export class ContactNetworkService implements OnModuleInit {
     }
     if (await this.isOrganization(rec.tenant_id)) {
       const n = await this.propagateFromMaster(rec);
-      const relinked = await this.linkByPhone(rec);
+      const relinked = (await this.linkByPhone(rec)) + (await this.linkByEmail(rec));
       return n + relinked > 0 ? 'propagated' : 'skipped';
     }
     return 'skipped';
   }
 
   /**
-   * Liga un contacto de una cuenta proyecto con su persona maestra (por cédula) y copia los datos
+   * Liga un contacto de una cuenta proyecto con su persona maestra (por cédula, correo o teléfono, en ese orden) y
+   * copia los datos
    * personales en ambos sentidos: primero del contacto a la maestra (el cambio vino de aquí) y luego
    * de la maestra a los demás proyectos.
    */
@@ -380,8 +387,10 @@ export class ContactNetworkService implements OnModuleInit {
     const masterKey = master ? documentKey(master.document_number) : null;
     if (master && (master.deleted_at || master.tenant_id !== orgId || (key && masterKey && masterKey !== key))) master = null;
     if (!master) {
-      master = (key ? await this.findMasterByDocument(orgId, key) : null) ?? (await this.findMasterByPhone(orgId, rec, key));
-      if (!master && key) master = await this.createMaster(orgId, rec);
+      master =
+        (key ? await this.findMasterByDocument(orgId, key) : null) ?? (await this.findMasterByEmail(orgId, rec, key)) ?? (await this.findMasterByPhone(orgId, rec, key));
+      // Con cédula o correo se crea la persona en la central (el correo suele llegar antes que la cédula).
+      if (!master && (key || emailKey(rec.email))) master = await this.createMaster(orgId, rec);
       if (!master) return false;
     }
     const linkingNow = rec.master_record_id !== master.id;
@@ -499,6 +508,41 @@ export class ContactNetworkService implements OnModuleInit {
     return true;
   }
   /** Persona central con el mismo teléfono (indicativo + número). Si ambos tienen cédula, debe ser la misma. */
+  /** Persona central con el mismo correo (y sin otra cédula). */
+  private async findMasterByEmail(orgId: string, rec: RecordRow, key: string | null): Promise<RecordRow | null> {
+    const e = emailKey(rec.email);
+    if (!e) return null;
+    const rows: RecordRow[] = await this.ds.query(
+      `SELECT * FROM clients WHERE tenant_id = $1 AND deleted_at IS NULL AND email IS NOT NULL AND lower(trim(email)) = $2 ORDER BY created_at ASC`,
+      [orgId, e],
+    );
+    return rows.find((r) => !key || !documentKey(r.document_number) || documentKey(r.document_number) === key) ?? null;
+  }
+
+  /**
+   * Cuando cambia el correo de una persona central: en las cuentas proyecto donde ya está, liga el contacto sin ligar
+   * con ese correo (y se fusiona con el que ya había). Devuelve cuántos ligó.
+   */
+  private async linkByEmail(master: RecordRow): Promise<number> {
+    const e = emailKey(master.email);
+    if (!e) return 0;
+    const mk = documentKey(master.document_number);
+    const candidates: RecordRow[] = await this.ds.query(
+      `SELECT c.* FROM clients c
+        WHERE c.deleted_at IS NULL AND c.master_record_id IS NULL AND c.email IS NOT NULL AND lower(trim(c.email)) = $2
+          AND c.tenant_id IN (SELECT tenant_id FROM clients WHERE master_record_id = $1 AND deleted_at IS NULL
+                              UNION SELECT project_tenant_id FROM project_members WHERE master_record_id = $1 AND project_tenant_id IS NOT NULL)`,
+      [master.id, e],
+    );
+    let n = 0;
+    for (const c of candidates) {
+      const ck = documentKey(c.document_number);
+      if (mk && ck && mk !== ck) continue;
+      if (await this.linkProjectRecord(c, master.tenant_id, master)) n++;
+    }
+    return n;
+  }
+
   private async findMasterByPhone(orgId: string, rec: RecordRow, key: string | null): Promise<RecordRow | null> {
     const k = phoneKey(rec.phone, rec.country_code);
     if (!k) return null;
@@ -955,11 +999,28 @@ export class ContactNetworkService implements OnModuleInit {
     return {
       role: isOrg ? 'organization' : 'project',
       master: master
-        ? { id: master.id, name: master.full_name || [master.first_name, master.last_name].filter(Boolean).join(' ') || null, documentNumber: master.document_number, organization: org }
+        ? {
+            id: master.id,
+            name: master.full_name || [master.first_name, master.last_name].filter(Boolean).join(' ') || null,
+            documentNumber: master.document_number,
+            organization: org,
+            status: await this.networkStatusOf(master),
+          }
         : null,
       memberships,
       organizationLinked: true,
     };
+  }
+
+  /** Estado de la persona en la red (si su organización es Research) y su calificación en Survey. */
+  private async networkStatusOf(master: RecordRow) {
+    const cd = (master as any).custom_data ?? {};
+    const key = cd.estado_red_clave;
+    const rec = cd.survey?.recomendado;
+    const rating = rec === null || rec === undefined ? (cd.survey?.userId ? 'Normal' : null) : ({ '0': 'Malo', '1': 'Normal', '2': 'Recomendado', '3': 'No contactar' } as Record<string, string>)[String(rec)] ?? null;
+    if (!key && !rating) return null;
+    const [s] = key ? await this.ds.query(`SELECT label, color, blocks FROM network_statuses WHERE organization_tenant_id = $1 AND key = $2`, [master.tenant_id, key]) : [];
+    return { key: key ?? null, label: s?.label ?? cd.estado_red ?? null, color: s?.color ?? 'gray', blocks: cd.red_bloquea === true || rec === 3 || rec === '3', surveyRating: rating };
   }
 
   /** Personas de la base central con sus proyectos (reporte de la organización). */
@@ -980,6 +1041,8 @@ export class ContactNetworkService implements OnModuleInit {
     const rows = await this.ds.query(
       `SELECT c.id, coalesce(c.full_name, trim(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, ''))) AS name,
               c.document_number AS "documentNumber", c.phone, c.email, c.city,
+              c.custom_data ->> 'estado_red' AS "networkStatus", c.custom_data ->> 'estado_red_clave' AS "networkStatusKey",
+              coalesce((c.custom_data ->> 'red_bloquea')::boolean, false) AS "networkBlocked", c.custom_data ->> 'calificacion_survey' AS "surveyRating",
               coalesce(json_agg(json_build_object('projectTenantId', m.project_tenant_id, 'surveyProjectId', m.survey_project_id,
                          'projectName', COALESCE(t.name, m.survey_project_name, 'Proyecto de Survey'), 'projectSlug', t.slug, 'status', m.status,
                          'contractType', m.contract_type, 'joinedAt', m.joined_at)

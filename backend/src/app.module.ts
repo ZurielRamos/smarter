@@ -33,6 +33,8 @@ import { SurveysModule } from './surveys/surveys.module';
 import { BrandingModule } from './branding/branding.module';
 import { CursosModule } from './cursos/cursos.module';
 import { OrgPortalModule } from './org-portal/org-portal.module';
+import { GeoModule } from './geo/geo.module';
+import { GoogleSheetsModule } from './google-sheets/google-sheets.module';
 import { LegalModule } from './legal/legal.module';
 import { AutomatizacionesModule } from './automatizaciones/automatizaciones.module';
 import { ReclutamientoModule } from './reclutamiento/reclutamiento.module';
@@ -103,6 +105,8 @@ import { ContactNetworkModule } from './contact-network/contact-network.module';
     BrandingModule,
     CursosModule,
     OrgPortalModule,
+    GeoModule,
+    GoogleSheetsModule,
     LegalModule,
     AutomatizacionesModule,
     ReclutamientoModule,

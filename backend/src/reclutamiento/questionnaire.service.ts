@@ -1,3 +1,4 @@
+import { GoogleSheetsService } from '../google-sheets/google-sheets.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
@@ -73,6 +74,7 @@ export class QuestionnaireService {
     @InjectRepository(Survey) private readonly surveys: Repository<Survey>,
     private readonly ds: DataSource,
     @Optional() private readonly surveySync?: SurveySyncService,
+    @Optional() private readonly google?: GoogleSheetsService,
   ) {}
 
   async get(tenantId: string): Promise<QuestionnaireView> {
@@ -379,8 +381,8 @@ export class QuestionnaireService {
     if (!project.driveId || !project.sheetIndex) {
       throw new BadRequestException('Indica en la ficha General el id de la hoja de Drive y el nombre de la pestaña');
     }
-    if (!this.surveySync?.globalEnabled) throw new ServiceUnavailableException('La conexión con Survey está apagada: Survey es quien lee la hoja de Drive');
-    return this.surveySync.sheetHeaders(project.driveId, project.sheetIndex);
+    if (!this.google?.enabled) throw new ServiceUnavailableException('Smarter no tiene configurado el acceso a Google Sheets (GOOGLE_SERVICE_ACCOUNT_JSON)');
+    return { sheet: project.sheetIndex, headers: await this.google.headers(project.driveId, project.sheetIndex) };
   }
 
   private async assertHeaderFree(projectId: string, header: string, selfLetter: string) {

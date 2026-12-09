@@ -1,9 +1,10 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantAccessGuard } from '../auth/tenant-access.guard';
 import { isAdminRole } from '../users/enums/tenant-role.enum';
 import { ContactNetworkService } from './contact-network.service';
 import { NetworkInviteService } from './network-invite.service';
+import { NetworkStatusService } from './network-status.service';
 
 /**
  * Red de contactos. `:tenantId` es la cuenta desde la que se consulta: la organización ve todos los
@@ -15,7 +16,53 @@ export class ContactNetworkController {
   constructor(
     private readonly network: ContactNetworkService,
     private readonly invites: NetworkInviteService,
+    private readonly statuses: NetworkStatusService,
   ) {}
+
+  // ── Estados de la red (organizaciones Research) ──
+  @Get('statuses')
+  async listStatuses(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Req() req: any) {
+    await this.requireOrgAdmin(tenantId, req);
+    return this.statuses.list(tenantId);
+  }
+  @Post('statuses')
+  async createStatus(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Req() req: any, @Body() body: Record<string, unknown>) {
+    await this.requireOrgAdmin(tenantId, req);
+    return this.statuses.create(tenantId, body ?? {});
+  }
+  /** Recalcula ahora el estado de todas las personas. */
+  @Post('statuses/recompute')
+  async recompute(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Req() req: any) {
+    await this.requireOrgAdmin(tenantId, req);
+    await this.statuses.assertResearch(tenantId);
+    await this.statuses.ensureDefaults(tenantId);
+    const changed = await this.statuses.recompute(tenantId);
+    return { changed, ...(await this.statuses.list(tenantId)) };
+  }
+  @Put('statuses/:id')
+  async updateStatus(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Req() req: any, @Body() body: Record<string, unknown>) {
+    await this.requireOrgAdmin(tenantId, req);
+    return this.statuses.update(tenantId, id, body ?? {});
+  }
+  @Delete('statuses/:id')
+  async removeStatus(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
+    await this.requireOrgAdmin(tenantId, req);
+    return this.statuses.remove(tenantId, id);
+  }
+  /** Estado de una persona de la base central (vigente, automático, manual, calificación en Survey e historial). */
+  @Get('people/:recordId/status')
+  async personStatus(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('recordId', ParseUUIDPipe) recordId: string, @Req() req: any) {
+    await this.requireOrgAdmin(tenantId, req);
+    await this.statuses.assertResearch(tenantId);
+    return this.statuses.person(tenantId, recordId);
+  }
+  /** Pone o quita (statusKey null) el estado manual de una persona. */
+  @Put('people/:recordId/status')
+  async setPersonStatus(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('recordId', ParseUUIDPipe) recordId: string, @Req() req: any, @Body() body: Record<string, unknown>) {
+    await this.requireOrgAdmin(tenantId, req);
+    const u = req.user ?? {};
+    return this.statuses.setOverride(tenantId, recordId, body ?? {}, { id: u.id ?? u.sub, name: u.name || u.fullName || u.email });
+  }
   // ── Invitar desde la base central (desde una cuenta proyecto) ──
   /** Campos para filtrar a las personas de la organización. */
   @Get('invite/fields')

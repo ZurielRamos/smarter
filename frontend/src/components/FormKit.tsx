@@ -25,6 +25,7 @@ export function ModalShell({
   children,
   busy = false,
   wide = false,
+  size,
 }: {
   title: string;
   onClose: () => void;
@@ -32,6 +33,8 @@ export function ModalShell({
   busy?: boolean;
   /** Para documentos largos (contratos, vistas previas). */
   wide?: boolean;
+  /** Ancho explícito; «xl» para tablas anchas (importadores). */
+  size?: "xl";
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -40,7 +43,7 @@ export function ModalShell({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`relative mx-4 max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-card text-card-foreground shadow-xl ${wide ? "max-w-3xl" : "max-w-md"}`}
+        className={`relative mx-4 max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-card text-card-foreground shadow-xl ${size === "xl" ? "max-w-6xl" : wide ? "max-w-3xl" : "max-w-md"}`}
       >
         <div className="flex items-center justify-between border-b border-border px-5 py-3">
           <h3 className="text-sm font-semibold text-foreground">{title}</h3>

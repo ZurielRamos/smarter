@@ -91,6 +91,15 @@ suite('Invitar desde la base central (PostgreSQL)', () => {
     expect((await invites.preview(P.id, [{ field: 'network.project', operator: 'is_empty', value: '' }])).sample.map((s) => s.fullName)).toEqual(['Eva Ruiz']);
     expect((await invites.preview(P.id, [{ field: 'network.surveyState', operator: 'equals', value: 'activo' }])).total).toBe(1);
   });
+  it('no invita a quien está bloqueado en la red o como «No contactar» en Survey', async () => {
+    const all = await invites.preview(P.id, []);
+    const [one, two] = await ds.query(`SELECT id FROM clients WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY created_at LIMIT 2`, [ORG.id]);
+    await ds.query(`UPDATE clients SET custom_data = coalesce(custom_data, '{}'::jsonb) || '{"red_bloquea": true}'::jsonb WHERE id = $1`, [one.id]);
+    await ds.query(`UPDATE clients SET custom_data = coalesce(custom_data, '{}'::jsonb) || '{"survey": {"userId": 1, "recomendado": 3}}'::jsonb WHERE id = $1`, [two.id]);
+    const p = await invites.preview(P.id, []);
+    expect(p).toMatchObject({ total: all.total - 2, blocked: 2 });
+    expect(p.sample.map((s) => s.id)).not.toContain(one.id);
+  });
   it('invita: crea los contactos en la cuenta ligados a la central, membresía «Invitado» y una lista para la campaña', async () => {
     const own = await mk(P, { firstName: 'Anita WA', phone: '573001112222' } as any); // Ana ya escribía por WhatsApp
     await drain(); // se liga a Ana por teléfono

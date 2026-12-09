@@ -1063,7 +1063,14 @@ function UnpublishButton({
   );
 }
 
-function LocationBlock({ location }: { location: any }) {
+const GEO_MATCH_LABEL: Record<string, string> = {
+  exacto: "Dentro de la manzana",
+  cercano_50m: "Manzana más cercana (a menos de 50 m)",
+  sin_cobertura: "Sin manzana del DANE cerca (zona rural o sin datos)",
+  error: "Ubicación no válida",
+};
+
+function LocationBlock({ location, geo }: { location: any; geo?: SurveyResponseItem }) {
   if (!location || typeof location.lat !== "number" || typeof location.lng !== "number") {
     return null;
   }
@@ -1088,6 +1095,34 @@ function LocationBlock({ location }: { location: any }) {
       >
         Ver en el mapa
       </a>
+      {geo && (
+        <div className="mt-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
+          {!geo.geoMatch ? (
+            <p>Cruce con el DANE pendiente: se hace en segundos.</p>
+          ) : (
+            <>
+              <p className="font-medium text-foreground">{GEO_MATCH_LABEL[geo.geoMatch] ?? geo.geoMatch}{geo.geoMatch === "cercano_50m" && geo.geoDistanciaM ? ` · ${Math.round(Number(geo.geoDistanciaM))} m` : ""}</p>
+              {geo.geoPrecisionBaja && <p className="text-amber-700 dark:text-amber-300">La precisión del GPS supera 50 m: la manzana puede no ser la correcta.</p>}
+              {geo.geoManzana && (
+                <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5">
+                  <dt>Ciudad</dt>
+                  <dd className="text-foreground">{[geo.geoMunicipioNombre, geo.geoDepartamentoNombre].filter(Boolean).join(", ") || "—"}</dd>
+                  <dt>Localidad / comuna</dt>
+                  <dd className="text-foreground">{geo.geoComuna || "—"}</dd>
+                  <dt>Estrato (manzana)</dt>
+                  <dd className="text-foreground">{geo.geoEstrato ? `${geo.geoEstrato}${geo.geoEstratoPct ? ` (${Number(geo.geoEstratoPct)} % de las viviendas)` : ""}` : "Sin viviendas con estrato"}</dd>
+                  <dt>Viviendas · hogares · personas</dt>
+                  <dd className="text-foreground">{[geo.geoViviendas, geo.geoHogares, geo.geoPersonas].map((v) => v ?? "—").join(" · ")}</dd>
+                  <dt>Con internet</dt>
+                  <dd className="text-foreground">{geo.geoPctInternet != null ? `${Number(geo.geoPctInternet)} %` : "—"}</dd>
+                  <dt>Manzana DANE</dt>
+                  <dd className="font-mono text-foreground">{geo.geoManzana}</dd>
+                </dl>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1204,7 +1239,7 @@ export function RespuestasTab({ survey }: { survey: SurveyItem }) {
                 {JSON.stringify(selected.responseData, null, 2)}
               </pre>
             )}
-            <LocationBlock location={selected.responseData?.__location__} />
+            <LocationBlock location={selected.responseData?.__location__} geo={selected} />
           </>
         ) : (
           <p className="text-xs text-muted-foreground">
