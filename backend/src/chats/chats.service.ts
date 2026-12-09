@@ -6999,6 +6999,36 @@ export class ChatsService {
     await this.conversationRepo.delete(conversationId);
   }
 
+  /**
+   * Elimina un mensaje de la conversación en Smarter. Si era el último, la conversación muestra el anterior.
+   */
+  async deleteMessage(conversationId: string, messageId: string): Promise<{ deleted: true }> {
+    const message = await this.messageRepo.findOne({ where: { id: messageId, conversationId } });
+    if (!message) throw new NotFoundException('Mensaje no encontrado');
+    const conversation = await this.conversationRepo.findOne({
+      where: { id: conversationId },
+      relations: { inbox: true },
+      select: { id: true, lastMessageAt: true, inbox: { id: true, tenantId: true } },
+    });
+    const tenantId = conversation?.inbox?.tenantId;
+    if (tenantId) await this.tombstoneRepo.save(this.tombstoneRepo.create({ tenantId, kind: 'message', entityId: messageId }));
+    await this.messageRepo.delete({ id: messageId, conversationId });
+    // ¿Era el último? La conversación pasa a mostrar el anterior.
+    const last = await this.messageRepo.findOne({ where: { conversationId }, order: { createdAt: 'DESC' }, select: { id: true, content: true, messageType: true, createdAt: true } });
+    if (!last || (conversation?.lastMessageAt && message.createdAt >= conversation.lastMessageAt)) {
+      await this.conversationRepo.update(conversationId, {
+        lastMessage: last ? (last.content ?? (last.messageType && last.messageType !== 'text' ? `[${last.messageType}]` : null)) : null,
+        lastMessageAt: last?.createdAt ?? null,
+      } as any);
+    }
+    if (tenantId) {
+      this.chatsGateway.emitMessageDeleted(tenantId, conversationId, messageId);
+      const updated = await this.conversationRepo.findOne({ where: { id: conversationId } });
+      if (updated) this.chatsGateway.emitConversationUpdate(tenantId, updated);
+    }
+    return { deleted: true };
+  }
+
   async clearMessages(conversationId: string): Promise<void> {
     await this.recordTombstone(conversationId, 'messages_cleared');
     await this.messageRepo.delete({ conversationId });

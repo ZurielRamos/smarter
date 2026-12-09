@@ -151,6 +151,11 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(`conversation:${conversationId}`).emit('message_status', { messageId, status });
   }
 
+  /** Un mensaje se eliminó (lo quitan quienes ven la conversación y la lista). */
+  emitMessageDeleted(tenantId: string, conversationId: string, messageId: string) {
+    this.server.to(`conversation:${conversationId}`).emit('message_deleted', { conversationId, messageId });
+    this.server.to(`tenant:${tenantId}`).emit('message_deleted', { conversationId, messageId });
+  }
   /** Notify about reaction changes on a message */
   emitMessageReaction(conversationId: string, messageId: string, reactions: any[]) {
     this.server.to(`conversation:${conversationId}`).emit('message_reaction', { messageId, reactions });

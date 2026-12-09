@@ -3,6 +3,7 @@ import { Camera, Phone, MessageSquare, Megaphone } from "lucide-react";
 import { WhatsAppIcon, MessengerIcon, InstagramIcon, FormIcon } from "@/components/ChannelIcons";
 import type { Conversation, Label, TenantMember } from "./types";
 import { getDisplayName, normalizeConvStatus } from "./types";
+import { SurveyorLevelBadge } from "./SurveyorLevelBadge";
 
 interface ConversationItemProps {
   conv: Conversation;
@@ -50,6 +51,7 @@ export const ConversationItem = memo(function ConversationItem({
         {conv.hasAdTracking && conv.adPlatform && (
           <AdPlatformBadge platform={conv.adPlatform} />
         )}
+        <SurveyorLevelBadge record={conv.record} />
         {assignedMember && (
           <span className="absolute -top-1 -left-1 h-4.5 w-4.5 rounded-full bg-brand-600 text-white text-[8px] font-bold flex items-center justify-center border-2 border-card shadow-sm" title={assignedMember.user.name}>
             {assignedMember.user.name.split(" ").map((n) => n[0]).join("").substring(0, 2).toUpperCase()}

@@ -406,6 +406,9 @@ export function useConversations() {
       });
     });
 
+    const offDeleted = on("message_deleted", (data: { conversationId: string; messageId: string }) => {
+      setMessages((prev) => (prev.some((m) => m.id === data.messageId) ? prev.filter((m) => m.id !== data.messageId) : prev));
+    });
     const offReaction = on("message_reaction", (data: { messageId: string; reactions: Message["reactions"] }) => {
       setMessages((prev) => {
         const idx = prev.findIndex((m) => m.id === data.messageId);
@@ -415,7 +418,7 @@ export function useConversations() {
         return next;
       });
     });
-    return () => { offConv?.(); offMsg?.(); offStatus?.(); offReaction?.(); };
+    return () => { offConv?.(); offMsg?.(); offStatus?.(); offReaction?.(); offDeleted?.(); };
   }, [tenantId, reconnectCount, on]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {

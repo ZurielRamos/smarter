@@ -482,6 +482,13 @@ export class ChatsController {
     return this.chatsService.deleteConversation(id);
   }
 
+  /** Elimina un mensaje de la conversación. */
+  @Delete('conversations/:id/messages/:messageId')
+  @TenantResource('conversation')
+  deleteMessage(@Param('id') id: string, @Param('messageId', ParseUUIDPipe) messageId: string) {
+    return this.chatsService.deleteMessage(id, messageId);
+  }
+
   @Delete('conversations/:id/messages')
   @TenantResource('conversation')
   clearMessages(@Param('id') id: string) {

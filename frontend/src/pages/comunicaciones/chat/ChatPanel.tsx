@@ -8,6 +8,7 @@ import { ContactInfoModal } from "@/components/ContactInfoModal";
 import { ChatEmpty } from "../ChatEmpty";
 import { MessageList } from "./MessageList";
 import { ChatInput } from "./ChatInput";
+import { SurveyorLevelBadge } from "./SurveyorLevelBadge";
 import { StartFlowModal } from "./StartFlowModal";
 import { chatApi } from "./api";
 import { getDisplayName, STATUS_OPTIONS, CONVERSATION_STATUS_OPTIONS, normalizeConvStatus } from "./types";
@@ -57,6 +58,7 @@ export const ChatPanel = memo(function ChatPanel({
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [selectedTemplate, setSelectedTemplate] = useState<any>(null);
   const [msgContextMenu, setMsgContextMenu] = useState<{ x: number; y: number; message: Message } | null>(null);
+  const [msgToDelete, setMsgToDelete] = useState<Message | null>(null);
   const msgContextMenuRef = useRef<HTMLDivElement>(null);
 
   // Chat header menu state
@@ -245,6 +247,26 @@ export const ChatPanel = memo(function ChatPanel({
     }
   }, [activeConversation, setMessages]);
 
+  const handleDeleteMessage = useCallback(async (msg: Message) => {
+    if (!activeConversation) return;
+    let removedAt = -1;
+    setMessages((prev) => {
+      removedAt = prev.findIndex((m) => m.id === msg.id);
+      return prev.filter((m) => m.id !== msg.id);
+    });
+    try {
+      await chatApi.delete(`/chats/conversations/${activeConversation.id}/messages/${msg.id}`);
+      toast.success("Mensaje eliminado");
+    } catch (err: any) {
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        const next = prev.slice();
+        next.splice(removedAt < 0 ? next.length : Math.min(removedAt, next.length), 0, msg);
+        return next;
+      });
+      toast.error(err?.response?.data?.message || "No se pudo eliminar el mensaje");
+    }
+  }, [activeConversation, setMessages]);
   const handleMsgContextMenu = useCallback((e: React.MouseEvent, msg: Message) => {
     e.preventDefault();
     setMsgContextMenu({ x: e.clientX, y: e.clientY, message: msg });
@@ -579,6 +601,7 @@ export const ChatPanel = memo(function ChatPanel({
         >
           <div className={`relative h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold text-muted-foreground ${activeConversation.hasAdTracking ? "ring-2 ring-blue-500 ring-offset-1 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-blue-500/20 dark:to-indigo-500/20" : "bg-muted"}`}>
             {displayName.charAt(0).toUpperCase()}
+            <SurveyorLevelBadge record={activeConversation.record} size="xs" />
           </div>
           <div>
             <p className="text-sm font-medium text-foreground">{displayName}</p>
@@ -747,8 +770,27 @@ export const ChatPanel = memo(function ChatPanel({
             <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
             Copiar texto
           </button>
+          {!msgContextMenu.message.id.startsWith("temp-") && (
+            <button onClick={() => { setMsgToDelete(msgContextMenu.message); setMsgContextMenu(null); }} className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
+              <Trash2 className="h-4 w-4" />
+              Eliminar mensaje
+            </button>
+          )}
         </div>
       )}
+      <ConfirmModal
+        open={!!msgToDelete}
+        onClose={() => setMsgToDelete(null)}
+        onConfirm={async () => {
+          const m = msgToDelete!;
+          setMsgToDelete(null);
+          await handleDeleteMessage(m);
+        }}
+        title="Eliminar mensaje"
+        description="El mensaje se eliminará de la conversación. Esta acción no se puede deshacer."
+        confirmLabel="Eliminar"
+        variant="danger"
+      />
 
       {/* Template modal */}
       {selectedTemplate && (

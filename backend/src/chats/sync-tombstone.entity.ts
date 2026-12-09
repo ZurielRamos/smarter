@@ -6,6 +6,7 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
  *
  * - `conversation`: la conversación (y sus mensajes) se eliminó.
  * - `messages_cleared`: se vació la conversación pero sigue existiendo.
+ * - `message`: se eliminó un mensaje (`entityId` es el id del mensaje).
  */
 @Entity('sync_tombstones')
 @Index(['tenantId', 'createdAt'])
@@ -17,7 +18,7 @@ export class SyncTombstone {
   tenantId: string;
 
   @Column({ type: 'varchar', length: 20 })
-  kind: 'conversation' | 'messages_cleared';
+  kind: 'conversation' | 'messages_cleared' | 'message';
 
   @Column({ name: 'entity_id', type: 'uuid' })
   entityId: string;

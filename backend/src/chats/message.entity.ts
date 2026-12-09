@@ -22,6 +22,9 @@ export interface MessageReaction {
 @Index(['conversationId', 'createdAt'])
 // Sincronización incremental de la app móvil (mensajes nuevos y cambios de estado).
 @Index(['updatedAt'])
+// Los avisos de WhatsApp (estado, reacciones, respuestas) buscan el mensaje por su id externo: sin este índice
+// cada búsqueda recorre toda la tabla y retiene una conexión (saturó la base).
+@Index('idx_messages_external_id', ['externalId'])
 // Idempotencia de envíos: un mismo clientMessageId no puede crear dos mensajes.
 @Index(['conversationId', 'clientMessageId'], {
   unique: true,
