@@ -53,7 +53,7 @@ class FakeSurvey {
     this.calls.push({ path, payload });
     if (this.down) throw new Error('connect ECONNREFUSED');
     if (path === '/smarter_sync/changes') {
-      if (payload.entity === 'project' || payload.entity === 'user' || payload.entity === 'membership') return { status: 200, body: { ok: true, items: [], has_more: false } };
+      if (payload.entity === 'project' || payload.entity === 'user' || payload.entity === 'membership' || payload.entity === 'liquidation') return { status: 200, body: { ok: true, items: [], has_more: false } };
       const items = this.rows
         .filter((r) => r.modified > payload.since || (r.modified === payload.since && r.id > payload.after_id))
         .sort((a, b) => (a.modified === b.modified ? a.id - b.id : a.modified < b.modified ? -1 : 1));

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { CheckCheck, BellOff, Archive, Trash2, UserCircle, X, UserPlus } from "lucide-react";
 
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { ContactInfoModal } from "@/components/ContactInfoModal";
 import { useConversations } from "./useConversations";
 import { ConversationList } from "./ConversationList";
 import { ChatPanel } from "./ChatPanel";
@@ -14,6 +15,14 @@ import { toast } from "sonner";
 export function Conversaciones() {
   const ctx = useConversations();
   const navigate = useNavigate();
+  // Panel de contacto a la derecha solo en pantallas anchas (xl, 1280px)
+  const [isWide, setIsWide] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1280px)");
+    const onChange = (e: MediaQueryListEvent) => setIsWide(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // Context menu state (lives here since it spans the sidebar and needs conversation data)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; conversation: Conversation } | null>(null);
@@ -149,6 +158,10 @@ export function Conversaciones() {
         setHideCampaignMessages={ctx.setHideCampaignMessages}
         assignmentFilter={ctx.assignmentFilter}
         setAssignmentFilter={ctx.setAssignmentFilter}
+        viewFilter={ctx.viewFilter}
+        setViewFilter={ctx.setViewFilter}
+        assignedToFilter={ctx.assignedToFilter}
+        setAssignedToFilter={ctx.setAssignedToFilter}
         searchQuery={ctx.searchQuery}
         setSearchQuery={ctx.setSearchQuery}
         recordFilters={ctx.recordFilters}
@@ -179,6 +192,18 @@ export function Conversaciones() {
         user={ctx.user}
         tenantId={ctx.tenantId}
       />
+      {isWide && ctx.activeConversation && (
+        <ContactInfoModal
+          inline
+          open
+          onClose={() => {}}
+          recordId={ctx.activeConversation.record?.id ?? null}
+          conversationId={ctx.activeConversation.id}
+          slug={ctx.slug}
+          fallbackName={getDisplayName(ctx.activeConversation)}
+          contactId={ctx.activeConversation.contactId}
+        />
+      )}
 
       {/* Conversation context menu */}
       {contextMenu && (

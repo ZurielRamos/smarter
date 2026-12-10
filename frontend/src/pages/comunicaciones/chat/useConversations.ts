@@ -5,7 +5,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { useSocket } from "@/hooks/useSocket";
 import { chatApi } from "./api";
-import type { Inbox, Conversation, Message, Label, TenantMember, AssignmentFilter } from "./types";
+import type { Inbox, Conversation, Message, Label, TenantMember, AssignmentFilter, ViewFilter } from "./types";
 import type { FilterCondition } from "@/pages/FilterPanel";
 import { getCustomFields } from "@/services/api";
 import type { CustomField } from "@/services/api";
@@ -49,6 +49,12 @@ export function useConversations() {
     const saved = localStorage.getItem("chat_filter_assignment");
     return saved === "unassigned" || saved === "mine" ? saved : "all";
   });
+  const [viewFilter, setViewFilter] = useState<ViewFilter>(() => {
+    const saved = localStorage.getItem("chat_filter_view");
+    return saved === "unread" || saved === "unanswered" ? saved : "all";
+  });
+  // Agente (usuario asignado al contacto); null = todos.
+  const [assignedToFilter, setAssignedToFilter] = useState<string | null>(() => localStorage.getItem("chat_filter_agent") || null);
   // Texto de búsqueda de chats (por nombre de contacto o texto en mensajes).
   const [searchQuery, setSearchQuery] = useState("");
   // Reglas de filtro sobre los campos del contacto (patrón FilterPanel).
@@ -108,6 +114,8 @@ export function useConversations() {
     if (assignmentFilter !== "all") {
       params.assignment = assignmentFilter;
     }
+    if (viewFilter !== "all") params.view = viewFilter;
+    if (assignedToFilter) params.assignedTo = assignedToFilter;
     if (searchQuery.trim()) {
       params.search = searchQuery.trim();
     }
@@ -131,7 +139,7 @@ export function useConversations() {
       // Un error no debe verse como «Sin conversaciones»: se avisa para no confundirlo con una lista vacía.
       .catch(() => toast.error("No se pudieron cargar las conversaciones con estos filtros"))
       .finally(() => setLoadingConversations(false));
-  }, [tenantId, selectedInboxFilter, selectedLabelFilters, hideCampaignMessages, assignmentFilter, searchQuery, recordFilters]);
+  }, [tenantId, selectedInboxFilter, selectedLabelFilters, hideCampaignMessages, assignmentFilter, viewFilter, assignedToFilter, searchQuery, recordFilters]);
 
   // Carga inicial consolidada: una sola petición trae inboxes + primera página
   // de conversaciones + labels + members. Los datos semi-estáticos se sirven
@@ -154,6 +162,8 @@ export function useConversations() {
     if (selectedLabelFilters.size > 0) params.labelIds = Array.from(selectedLabelFilters).join(",");
     if (hideCampaignMessages) params.hideCampaign = "true";
     if (assignmentFilter !== "all") params.assignment = assignmentFilter;
+    if (viewFilter !== "all") params.view = viewFilter;
+    if (assignedToFilter) params.assignedTo = assignedToFilter;
     if (searchQuery.trim()) params.search = searchQuery.trim();
     const activeRecordFilters = recordFilters.filter((f) => f.field && f.operator);
     if (activeRecordFilters.length > 0) {
@@ -177,7 +187,7 @@ export function useConversations() {
       })
       .catch(() => {})
       .finally(() => setLoadingConversations(false));
-  }, [tenantId, selectedInboxFilter, selectedLabelFilters, hideCampaignMessages, assignmentFilter, searchQuery, recordFilters]);
+  }, [tenantId, selectedInboxFilter, selectedLabelFilters, hideCampaignMessages, assignmentFilter, viewFilter, assignedToFilter, searchQuery, recordFilters]);
 
   const loadMessages = useCallback((convId: string) => {
     setLoadingMessages(true);
@@ -302,7 +312,7 @@ export function useConversations() {
       return;
     }
     loadConversations();
-  }, [selectedInboxFilter, selectedLabelFilters, hideCampaignMessages, assignmentFilter, recordFilters]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedInboxFilter, selectedLabelFilters, hideCampaignMessages, assignmentFilter, viewFilter, assignedToFilter, recordFilters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Recargar conversaciones al cambiar la búsqueda, con debounce para no lanzar
   // una petición por cada tecla. Se salta el primer render (búsqueda vacía).
@@ -329,6 +339,13 @@ export function useConversations() {
   useEffect(() => {
     localStorage.setItem("chat_filter_assignment", assignmentFilter);
   }, [assignmentFilter]);
+  useEffect(() => {
+    if (assignedToFilter) localStorage.setItem("chat_filter_agent", assignedToFilter);
+    else localStorage.removeItem("chat_filter_agent");
+  }, [assignedToFilter]);
+  useEffect(() => {
+    localStorage.setItem("chat_filter_view", viewFilter);
+  }, [viewFilter]);
 
   useEffect(() => {
     localStorage.setItem("chat_filter_recordRules", JSON.stringify(recordFilters));
@@ -448,6 +465,10 @@ export function useConversations() {
     setHideCampaignMessages,
     assignmentFilter,
     setAssignmentFilter,
+    viewFilter,
+    setViewFilter,
+    assignedToFilter,
+    setAssignedToFilter,
     searchQuery,
     setSearchQuery,
     recordFilters,

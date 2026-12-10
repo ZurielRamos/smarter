@@ -15,6 +15,7 @@ import { RecruitmentProject } from '../reclutamiento/entities/recruitment-projec
 import { SurveySyncController } from './survey-sync.controller';
 import { SurveySyncService } from './survey-sync.service';
 import { SurveySyncWorker } from './survey-sync.worker';
+import { SurveyUserLiquidation } from './entities/survey-user-liquidation.entity';
 
 /**
  * Sincronización de clientes y proyectos con Survey (ver .kiro/specs/survey-sync/design.md).
@@ -22,7 +23,7 @@ import { SurveySyncWorker } from './survey-sync.worker';
  * El interruptor global es SURVEY_SYNC_ENABLED; el marcador por cuenta es `features.surveySync`.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([Organization, Tenant, RecruitmentProject, RecruitmentSegment, SurveySyncOutbox, SurveySyncCursor, SurveySyncConflict, SurveyContactLink]), ContactNetworkModule],
+  imports: [TypeOrmModule.forFeature([Organization, Tenant, RecruitmentProject, RecruitmentSegment, SurveySyncOutbox, SurveySyncCursor, SurveySyncConflict, SurveyContactLink, SurveyUserLiquidation]), ContactNetworkModule],
   controllers: [SurveySyncController],
   providers: [SurveySyncService, SurveySyncWorker, OrganizationSyncSubscriber, ProjectSyncSubscriber, SegmentSyncSubscriber],
   exports: [SurveySyncService],

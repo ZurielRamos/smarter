@@ -33,8 +33,8 @@ suite('Panel de la cuenta central (PostgreSQL)', () => {
     const ins = (name: string, extra: string, custom: object) =>
       ds.query(`INSERT INTO clients (tenant_id, full_name, document_number, phone, region, custom_data) VALUES ($1, $2, $3, $4, $5, $6::jsonb) RETURNING id`, [ORG.id, name, ...extra.split('|').map((v) => v || null), JSON.stringify(custom)]);
     const [[a], [b]] = await Promise.all([
-      ins('A', '1|300|ANTIOQUIA', { estado_red_clave: 'activo', survey: { userId: 5, recomendado: '2' }, nivel_red: 'B · Bueno', ha_firmado_contrato: true }),
-      ins('B', '|301|antioquia', { estado_red_clave: 'nuevo', survey: { recomendado: '3' } }),
+      ins('A', '1|300|ANTIOQUIA', { estado_red_clave: 'activo', survey: { userId: 5, recomendado: '2' }, nivel_red: 'B · Bueno', ha_firmado_contrato: true, ultima_liquidacion: new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10) }),
+      ins('B', '|301|antioquia', { estado_red_clave: 'nuevo', survey: { recomendado: '3' }, ultima_liquidacion: '2020-01-01' }),
     ]);
     await ins('C', '||', { survey: { userId: 9 } });
     await ds.getRepository(RecruitmentProject).insert({ tenantId: P1.id, name: 'Frescas', organizationTenantId: ORG.id } as any);
@@ -45,7 +45,7 @@ suite('Panel de la cuenta central (PostgreSQL)', () => {
     await ds.query(`INSERT INTO recruitment_responses (project_id, source, source_key, "values", hash, submitted_at, surveyor_doc) VALUES ($1, 'hoja', 'U2', '{}', 'h', now(), '1')`, [p.id]);
     await ds.query(`INSERT INTO recruitment_quality_results (row_id, project_id, outcomes, suggestion, fallas, alertas, quotas, evaluated_at) VALUES ($1, $2, '{}', 'aprobada', 0, 0, '{}', now())`, [r1.id, p.id]);
     const out = await new NetworkDashboardService(ds, st).get(ORG.id);
-    expect(out.people).toEqual({ total: 3, with_doc: 1, with_phone: 2, with_email: 0, in_survey: 2, contracted: 1, blocked: 1, new30: 3 });
+    expect(out.people).toEqual({ total: 3, with_doc: 1, with_phone: 2, with_email: 0, in_survey: 2, contracted: 1, blocked: 1, new30: 3, liquidated60: 1, liquidated: 2 });
     expect(out.statuses.find((s) => s.key === 'activo')?.people).toBe(1);
     expect(out.pendingStatus).toBe(1);
     expect(out.ratings).toEqual({ '1': 1, '2': 1, '3': 1 });

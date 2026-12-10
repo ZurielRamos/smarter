@@ -1,9 +1,9 @@
 import { memo, useState, useRef, useCallback, useEffect } from "react";
 import { Virtuoso } from "react-virtuoso";
-import { MessageSquare, Phone, Mail, Filter, ArrowUpDown, Search, X, ChevronDown } from "lucide-react";
+import { MessageSquare, Phone, Mail, Filter, ArrowUpDown, Search, X, ChevronDown, Tag, UserCircle } from "lucide-react";
 import { WhatsAppIcon, MessengerIcon, InstagramIcon, FormIcon } from "@/components/ChannelIcons";
 import { ConversationItem } from "./ConversationItem";
-import type { Conversation, Inbox, Label, TenantMember, AssignmentFilter } from "./types";
+import type { Conversation, Inbox, Label, TenantMember, AssignmentFilter, ViewFilter } from "./types";
 import { RecordFilterEditor } from "./RecordFilterEditor";
 import type { FilterCondition } from "@/pages/FilterPanel";
 import type { CustomField } from "@/services/api";
@@ -15,6 +15,11 @@ const ASSIGNMENT_OPTIONS: { value: AssignmentFilter; label: string }[] = [
   { value: "mine", label: "Míos" },
 ];
 
+const VIEW_OPTIONS: { value: ViewFilter; label: string }[] = [
+  { value: "all", label: "Todos" },
+  { value: "unread", label: "No leídos" },
+  { value: "unanswered", label: "Sin responder" },
+];
 interface ConversationListProps {
   conversations: Conversation[];
   activeConversationId: string | undefined;
@@ -31,6 +36,10 @@ interface ConversationListProps {
   setHideCampaignMessages: (v: boolean | ((prev: boolean) => boolean)) => void;
   assignmentFilter: AssignmentFilter;
   setAssignmentFilter: (v: AssignmentFilter | ((prev: AssignmentFilter) => AssignmentFilter)) => void;
+  viewFilter: ViewFilter;
+  setViewFilter: (v: ViewFilter) => void;
+  assignedToFilter: string | null;
+  setAssignedToFilter: (v: string | null) => void;
   searchQuery: string;
   setSearchQuery: (v: string) => void;
   recordFilters: FilterCondition[];
@@ -59,6 +68,10 @@ export const ConversationList = memo(function ConversationList({
   setHideCampaignMessages,
   assignmentFilter,
   setAssignmentFilter,
+  viewFilter,
+  setViewFilter,
+  assignedToFilter,
+  setAssignedToFilter,
   searchQuery,
   setSearchQuery,
   recordFilters,
@@ -73,6 +86,8 @@ export const ConversationList = memo(function ConversationList({
   const [channelDropdownOpen, setChannelDropdownOpen] = useState(false);
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
   const [recordFilterExpanded, setRecordFilterExpanded] = useState(false);
+  const [labelsExpanded, setLabelsExpanded] = useState(false);
+  const [agentsExpanded, setAgentsExpanded] = useState(false);
   const channelDropdownRef = useRef<HTMLDivElement>(null);
   const filterDropdownRef = useRef<HTMLDivElement>(null);
   const activeRecordFilterCount = recordFilters.filter((f) => f.field && f.operator).length;
@@ -202,13 +217,33 @@ export const ConversationList = memo(function ConversationList({
             <div className="relative" ref={filterDropdownRef}>
               <button
                 onClick={() => setFilterDropdownOpen((v) => !v)}
-                className={`p-1.5 rounded-lg transition-colors ${selectedLabelFilters.size > 0 || hideCampaignMessages || activeRecordFilterCount > 0 ? "text-brand-600 bg-brand-50 dark:text-brand-100 dark:bg-brand-700" : "text-muted-foreground hover:text-foreground hover:bg-muted"}`}
+                className={`p-1.5 rounded-lg transition-colors ${selectedLabelFilters.size > 0 || hideCampaignMessages || activeRecordFilterCount > 0 || viewFilter !== "all" || !!assignedToFilter ? "text-brand-600 bg-brand-50 dark:text-brand-100 dark:bg-brand-700" : "text-muted-foreground hover:text-foreground hover:bg-muted"}`}
                 title="Filtrar"
               >
                 <Filter className="h-4 w-4" />
               </button>
               {filterDropdownOpen && (
                 <div className="absolute top-full right-0 mt-1.5 w-72 max-h-[70vh] overflow-y-auto bg-popover text-popover-foreground rounded-xl shadow-xl border border-border py-2 z-50">
+                  {/* Vista: Todos / No leídos / Sin responder */}
+                  <div className="px-3 pb-2 flex items-center gap-0.5 rounded-lg">
+                    <div className="flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5">
+                      {VIEW_OPTIONS.map((opt) => {
+                        const isActive = viewFilter === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            onClick={() => setViewFilter(opt.value)}
+                            className={`flex-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                              isActive ? "bg-card text-brand-700 dark:text-brand-100 shadow-sm" : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="border-t border-border mb-1" />
                   <div className="px-3 py-2 flex items-center justify-between">
                     <span className="text-sm text-foreground">Mensajes de campaña</span>
                     <button
@@ -244,9 +279,64 @@ export const ConversationList = memo(function ConversationList({
                   </div>
 
 
+                  {tenantMembers.length > 0 && (
+                    <div className="border-t border-border mt-1 pt-1">
+                      <button
+                        onClick={() => setAgentsExpanded((v) => !v)}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+                      >
+                        <UserCircle className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                        <span className="flex-1 text-left">Agente</span>
+                        {assignedToFilter && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-brand-50 text-brand-700 dark:bg-brand-700 dark:text-brand-100 font-medium max-w-[110px] truncate">
+                            {tenantMembers.find((m) => m.userId === assignedToFilter)?.user.name ?? "1"}
+                          </span>
+                        )}
+                        <ChevronDown className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${agentsExpanded ? "rotate-180" : ""}`} />
+                      </button>
+                      {agentsExpanded && (
+                        <div className="pl-3 border-l border-border ml-5 mr-2 mb-1">
+                          <button
+                            onClick={() => setAssignedToFilter(null)}
+                            className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm transition-colors ${!assignedToFilter ? "bg-brand-50 text-brand-700 dark:bg-brand-700 dark:text-brand-100 font-medium" : "text-foreground hover:bg-muted"}`}
+                          >
+                            <span className="flex-1 text-left">Todos</span>
+                            {!assignedToFilter && <span className="text-brand-500 text-xs">✓</span>}
+                          </button>
+                          {tenantMembers.map((m) => {
+                            const isSelected = assignedToFilter === m.userId;
+                            return (
+                              <button
+                                key={m.userId}
+                                onClick={() => { setAssignedToFilter(m.userId); setAssignmentFilter("all"); }}
+                                className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm transition-colors ${isSelected ? "bg-brand-50 text-brand-700 dark:bg-brand-700 dark:text-brand-100 font-medium" : "text-foreground hover:bg-muted"}`}
+                              >
+                                <span className="flex-1 text-left truncate">{m.user.name}</span>
+                                {isSelected && <span className="text-brand-500 text-xs">✓</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {labels.length > 0 && (
                     <div className="border-t border-border mt-1 pt-1">
-                      <p className="px-3 py-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Etiquetas</p>
+                      <button
+                        onClick={() => setLabelsExpanded((v) => !v)}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+                      >
+                        <Tag className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                        <span className="flex-1 text-left">Etiquetas</span>
+                        {selectedLabelFilters.size > 0 && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-brand-50 text-brand-700 dark:bg-brand-700 dark:text-brand-100 font-medium">
+                            {selectedLabelFilters.size}
+                          </span>
+                        )}
+                        <ChevronDown className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${labelsExpanded ? "rotate-180" : ""}`} />
+                      </button>
+                      {labelsExpanded && (
+                        <div className="pl-3 border-l border-border ml-5 mr-2 mb-1">
                       <button
                         onClick={() => setSelectedLabelFilters(new Set())}
                         className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm transition-colors ${selectedLabelFilters.size === 0 ? "bg-brand-50 text-brand-700 dark:bg-brand-700 dark:text-brand-100 font-medium" : "text-foreground hover:bg-muted"}`}
@@ -275,12 +365,14 @@ export const ConversationList = memo(function ConversationList({
                           </button>
                         );
                       })}
+                        </div>
+                      )}
                     </div>
                   )}
-                  {(selectedLabelFilters.size > 0 || hideCampaignMessages || activeRecordFilterCount > 0) && (
+                  {(selectedLabelFilters.size > 0 || hideCampaignMessages || activeRecordFilterCount > 0 || viewFilter !== "all" || !!assignedToFilter) && (
                     <div className="border-t border-border mt-1.5 pt-1.5">
                       <button
-                        onClick={() => { setSelectedLabelFilters(new Set()); setHideCampaignMessages(false); setRecordFilters([]); }}
+                        onClick={() => { setSelectedLabelFilters(new Set()); setHideCampaignMessages(false); setRecordFilters([]); setViewFilter("all"); setAssignedToFilter(null); }}
                         className="w-full px-3 py-1.5 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors text-left"
                       >
                         Limpiar filtros
@@ -303,7 +395,7 @@ export const ConversationList = memo(function ConversationList({
             return (
               <button
                 key={opt.value}
-                onClick={() => setAssignmentFilter(opt.value)}
+                onClick={() => { setAssignmentFilter(opt.value); setAssignedToFilter(null); }}
                 className={`flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                   isActive ? "bg-card text-brand-700 dark:text-brand-100 shadow-sm" : "text-muted-foreground hover:text-foreground"
                 }`}

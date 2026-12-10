@@ -163,6 +163,9 @@ export class ContactNetworkService implements OnModuleInit {
     const defs = [
       { key: CONTRACT_FIELDS.signed, label: 'Ha firmado contrato', type: 'boolean', order: 900 },
       { key: CONTRACT_FIELDS.projects, label: 'Proyectos con contrato firmado', type: 'text', order: 901 },
+      // Los llena la sincronización con Survey (última liquidación del encuestador).
+      { key: 'ultima_liquidacion', label: 'Última liquidación en Survey', type: 'date', order: 902 },
+      { key: 'liquidaciones_survey', label: 'Liquidaciones en Survey', type: 'number', order: 903 },
     ];
     for (const d of defs) {
       await this.ds.query(

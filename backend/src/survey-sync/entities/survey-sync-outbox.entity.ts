@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
-export const OUTBOX_ENTITIES = ['organization', 'project', 'segment', 'contact', 'membership'] as const;
+// «liquidation» solo se lee de Survey (cursor); nunca se envía.
+export const OUTBOX_ENTITIES = ['organization', 'project', 'segment', 'contact', 'membership', 'liquidation'] as const;
 export type OutboxEntity = (typeof OUTBOX_ENTITIES)[number];
 export type OutboxOp = 'upsert' | 'delete';
 export type OutboxStatus = 'pending' | 'sent' | 'failed';

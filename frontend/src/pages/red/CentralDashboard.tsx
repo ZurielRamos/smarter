@@ -9,7 +9,7 @@ import { useAuth } from "@/context/AuthContext";
 import { LevelBadge } from "../reclutamiento/scoreUi";
 
 interface CentralDashboardData {
-  people: { total: number; with_doc: number; with_phone: number; with_email: number; in_survey: number; contracted: number; blocked: number; new30: number };
+  people: { total: number; with_doc: number; with_phone: number; with_email: number; in_survey: number; contracted: number; blocked: number; new30: number; liquidated60: number; liquidated: number };
   statuses: { key: string; label: string; color: string; blocks: boolean; people: number }[];
   pendingStatus: number;
   ratings: Record<string, number>;
@@ -288,11 +288,10 @@ export function CentralDashboard({ tenantId, tenantName }: { tenantId: string; t
   }, [tenantId]);
   const myTenants = new Set(user?.tenantRoles.map((tr) => tr.tenantId) ?? []);
   const p = data?.people;
-  const active = data?.statuses.find((s) => s.key === "activo")?.people ?? 0;
   const activeProjects = data?.projects.filter((x) => x.last7 > 0).length ?? 0;
   const cards = [
     { label: "Personas en la red", value: p ? fmt(p.total) : "—", hint: p ? `${fmt(p.new30)} nuevas en 30 días` : "", icon: Users },
-    { label: "Activas", value: data ? fmt(active) : "—", hint: p ? `${pct(active, p.total)}% de la red · encuestas en 60 días` : "", icon: Activity },
+    { label: "Activas", value: p ? fmt(p.liquidated60) : "—", hint: p ? `${pct(p.liquidated60, p.total)}% de la red · liquidación en Survey en 60 días` : "", icon: Activity },
     { label: "Con contrato", value: p ? fmt(p.contracted) : "—", hint: p ? `${fmt(p.in_survey)} registradas en Survey` : "", icon: UserCheck },
   ];
   const missing = surveyProjects?.projects.filter((x) => !x.smarter) ?? [];

@@ -6,7 +6,7 @@ import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantAccessGuard } from '../auth/tenant-access.guard';
 import { Public } from '../auth/public.decorator';
-import { ChatsService, AssignmentFilter } from './chats.service';
+import { ChatsService, AssignmentFilter, ConvViewFilter } from './chats.service';
 
 import { WebhookForwarderService } from './webhook-forwarder.service';
 import { ConversationAccessGuard, ConversationAccessService } from './conversation-access';
@@ -16,6 +16,14 @@ import { AuthOnly, TenantRefs, TenantResource, TenantResourceGuard } from '../au
 /** Normaliza el query param de asignación a un valor válido. */
 function normalizeAssignment(value?: string): AssignmentFilter {
   return value === 'unassigned' || value === 'mine' ? value : 'all';
+}
+
+function normalizeAgent(value?: string): string | undefined {
+  return value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value : undefined;
+}
+
+function normalizeView(value?: string): ConvViewFilter {
+  return value === 'unread' || value === 'unanswered' ? value : 'all';
 }
 
 /**
@@ -351,6 +359,8 @@ export class ChatsController {
     @Query('labelIds') labelIds?: string,
     @Query('hideCampaign') hideCampaign?: string,
     @Query('assignment') assignment?: string,
+    @Query('view') view?: string,
+    @Query('assignedTo') assignedTo?: string,
     @Query('search') search?: string,
     @Query('recordFilters') recordFilters?: string,
 
@@ -362,6 +372,8 @@ export class ChatsController {
       labelIds: labelIds ? labelIds.split(',').filter(Boolean) : (labelId ? [labelId] : []),
       hideCampaign: hideCampaign === 'true',
       assignment: normalizeAssignment(assignment),
+      view: normalizeView(view),
+      assignedTo: normalizeAgent(assignedTo),
       userId: req.user?.id,
       search: search?.trim() || undefined,
       recordFilters: parseRecordFilters(recordFilters),
@@ -389,6 +401,8 @@ export class ChatsController {
     @Query('labelIds') labelIds?: string,
     @Query('hideCampaign') hideCampaign?: string,
     @Query('assignment') assignment?: string,
+    @Query('view') view?: string,
+    @Query('assignedTo') assignedTo?: string,
     @Query('search') search?: string,
     @Query('recordFilters') recordFilters?: string,
 
@@ -401,6 +415,8 @@ export class ChatsController {
       labelIds: labelIds ? labelIds.split(',').filter(Boolean) : (labelId ? [labelId] : []),
       hideCampaign: hideCampaign === 'true',
       assignment: normalizeAssignment(assignment),
+      view: normalizeView(view),
+      assignedTo: normalizeAgent(assignedTo),
       userId: req.user?.id,
       search: search?.trim() || undefined,
       recordFilters: parseRecordFilters(recordFilters),

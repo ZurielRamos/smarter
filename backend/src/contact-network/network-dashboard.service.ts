@@ -29,7 +29,10 @@ export class NetworkDashboardService {
                 count(*) FILTER (WHERE custom_data -> 'survey' ->> 'userId' IS NOT NULL)::int AS in_survey,
                 count(*) FILTER (WHERE (custom_data ->> '${CONTRACT_FIELDS.signed}') = 'true')::int AS contracted,
                 count(*) FILTER (WHERE coalesce((custom_data ->> 'red_bloquea')::boolean, false) OR custom_data -> 'survey' ->> 'recomendado' = '3')::int AS blocked,
-                count(*) FILTER (WHERE created_at > now() - interval '30 days')::int AS new30
+                count(*) FILTER (WHERE created_at > now() - interval '30 days')::int AS new30,
+                -- Activas: liquidación en Survey en los últimos 60 días (fecha AAAA-MM-DD en la persona).
+                count(*) FILTER (WHERE (custom_data ->> 'ultima_liquidacion') >= to_char((now() AT TIME ZONE 'America/Bogota') - interval '60 days', 'YYYY-MM-DD'))::int AS liquidated60,
+                count(*) FILTER (WHERE coalesce(custom_data ->> 'ultima_liquidacion', '') <> '')::int AS liquidated
            FROM clients WHERE tenant_id = $1 AND deleted_at IS NULL`,
         [orgId],
       ),

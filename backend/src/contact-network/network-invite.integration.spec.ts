@@ -91,6 +91,20 @@ suite('Invitar desde la base central (PostgreSQL)', () => {
     expect((await invites.preview(P.id, [{ field: 'network.project', operator: 'is_empty', value: '' }])).sample.map((s) => s.fullName)).toEqual(['Eva Ruiz']);
     expect((await invites.preview(P.id, [{ field: 'network.surveyState', operator: 'equals', value: 'activo' }])).total).toBe(1);
   });
+  it('filtra por el tipo del último contrato y por el más frecuente', async () => {
+    // Ana: Coordinador (2024), Coordinador (2025), Independiente (2026) → último: Independiente, más frecuente: Coordinador.
+    const contract = (type: number, at: string, survey: number) =>
+      ds.query(`INSERT INTO project_members (organization_tenant_id, master_record_id, survey_project_id, survey_project_name, status, contract_type, contract_accepted_at) VALUES ($1, $2, $3, $4, 'active', $5, $6)`, [ORG.id, ana.id, survey, `P${survey}`, type, at]);
+    await contract(1, '2024-03-01T00:00:00Z', 41);
+    await contract(1, '2025-03-01T00:00:00Z', 42);
+    await contract(3, '2026-03-01T00:00:00Z', 43);
+    const names = async (field: string, operator: string, value: string) => (await invites.preview(P.id, [{ field, operator, value }])).sample.map((r) => r.fullName);
+    expect(await names('network.lastContractType', 'equals', 'Encuestador independiente')).toEqual(['Ana Gómez']);
+    expect(await names('network.lastContractType', 'equals', 'Coordinador')).toEqual([]);
+    expect(await names('network.mostContractType', 'equals', 'Coordinador')).toEqual(['Ana Gómez']);
+    expect(await names('network.mostContractType', 'is_empty', '')).toEqual(['Eva Ruiz', 'Luis Pérez']);
+    expect(await names('network.mostContractType', 'not_equals', 'Coordinador')).toEqual(['Eva Ruiz', 'Luis Pérez']);
+  });
   it('no invita a quien está bloqueado en la red o como «No contactar» en Survey', async () => {
     const all = await invites.preview(P.id, []);
     const [one, two] = await ds.query(`SELECT id FROM clients WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY created_at LIMIT 2`, [ORG.id]);

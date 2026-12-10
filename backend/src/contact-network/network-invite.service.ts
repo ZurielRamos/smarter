@@ -5,6 +5,7 @@ import { RecordsService } from '../records/records.service';
 import { CustomFieldsService } from '../records/custom-fields.service';
 import { parseRecordFilters, type RecordFilter } from '../records/record-filters';
 import { ContactNetworkService } from './contact-network.service';
+import { CONTRACT_TYPE_LABELS } from '../reclutamiento/recruitment-contact-fields';
 import { CampaignsService } from '../campaigns/campaigns.service';
 
 /** La persona central (alias) está bloqueada para invitaciones y campañas. */
@@ -26,7 +27,7 @@ const STATUS_LABELS: Record<string, string> = {
 const SURVEY_STATES = ['Activo', 'Inactivo', 'Sin confirmar cuenta'];
 
 /** Campos propios de la red (además de los de los contactos de la organización). */
-export const NETWORK_FIELD_KEYS = ['network.inProject', 'network.project', 'network.status', 'network.surveyState'] as const;
+export const NETWORK_FIELD_KEYS = ['network.inProject', 'network.project', 'network.status', 'network.surveyState', 'network.lastContractType', 'network.mostContractType'] as const;
 
 export interface InvitePreview {
   total: number;
@@ -87,6 +88,8 @@ export class NetworkInviteService {
       { fieldKey: 'network.project', fieldLabel: 'Ha estado en el proyecto', fieldType: 'select', options: projects.map((p) => p.name) },
       { fieldKey: 'network.status', fieldLabel: 'Estado en algún proyecto', fieldType: 'select', options: Object.values(STATUS_LABELS) },
       { fieldKey: 'network.surveyState', fieldLabel: 'Estado en Survey', fieldType: 'select', options: SURVEY_STATES },
+      { fieldKey: 'network.lastContractType', fieldLabel: 'Tipo de contrato (último)', fieldType: 'select', options: Object.values(CONTRACT_TYPE_LABELS) },
+      { fieldKey: 'network.mostContractType', fieldLabel: 'Tipo de contrato (más frecuente)', fieldType: 'select', options: Object.values(CONTRACT_TYPE_LABELS) },
     ].map((f, i) => ({
       id: f.fieldKey,
       tenantId: org.id,
@@ -272,6 +275,23 @@ export class NetworkInviteService {
         if (f.operator === 'is_empty') qb.andWhere(`${col} IS NULL`);
         else if (f.operator === 'is_not_empty') qb.andWhere(`${col} IS NOT NULL`);
         else if (value) qb.andWhere(negate ? `(${col} IS NULL OR lower(${col}) <> :${key})` : `lower(${col}) = :${key}`, { [key]: value.toLowerCase() });
+        return;
+      }
+      case 'network.lastContractType':
+      case 'network.mostContractType': {
+        // Último: el contrato aceptado más reciente. Más frecuente: el tipo con más membresías (empate: el más reciente).
+        const base = `FROM project_members pm WHERE pm.master_record_id = client.id AND pm.contract_type IS NOT NULL`;
+        const col =
+          f.field === 'network.lastContractType'
+            ? `(SELECT pm.contract_type ${base} ORDER BY pm.contract_accepted_at DESC NULLS LAST, pm.updated_at DESC LIMIT 1)`
+            : `(SELECT pm.contract_type ${base} GROUP BY pm.contract_type ORDER BY count(*) DESC, max(pm.contract_accepted_at) DESC NULLS LAST LIMIT 1)`;
+        if (f.operator === 'is_empty') qb.andWhere(`${col} IS NULL`);
+        else if (f.operator === 'is_not_empty') qb.andWhere(`${col} IS NOT NULL`);
+        else if (value) {
+          const type = Object.entries(CONTRACT_TYPE_LABELS).find(([, label]) => label.toLowerCase() === value.toLowerCase())?.[0];
+          if (!type) throw new BadRequestException('Tipo de contrato no válido');
+          qb.andWhere(negate ? `(${col} IS NULL OR ${col} <> :${key})` : `${col} = :${key}`, { [key]: Number(type) });
+        }
         return;
       }
       default:

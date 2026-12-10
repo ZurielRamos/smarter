@@ -129,6 +129,8 @@ async function readJsonSafe(res: Response): Promise<any> {
 }
 
 export type AssignmentFilter = 'all' | 'unassigned' | 'mine';
+/** Vista de la lista: todas, con mensajes sin leer, o cuyo último mensaje es del contacto (sin responder). */
+export type ConvViewFilter = 'all' | 'unread' | 'unanswered';
 
 /** Opciones comunes para listar conversaciones en la vista de chat. */
 export interface ConvListOpts {
@@ -138,6 +140,9 @@ export interface ConvListOpts {
   hideCampaign?: boolean;
   /** Filtro de asignación. 'mine' requiere `userId`. */
   assignment?: AssignmentFilter;
+  view?: ConvViewFilter;
+  /** Solo conversaciones de contactos asignados a este usuario (agente). */
+  assignedTo?: string;
   /** ID del usuario actual, usado cuando `assignment === 'mine'`. */
   userId?: string;
   /**
@@ -491,6 +496,8 @@ export class ChatsService {
       labelIds?: string[];
       hideCampaign?: boolean;
       assignment?: AssignmentFilter;
+      view?: ConvViewFilter;
+      assignedTo?: string;
       userId?: string;
       search?: string;
       recordFilters?: Array<{ field: string; operator: string; value: string }>;
@@ -510,6 +517,8 @@ export class ChatsService {
       labelIds: opts.labelIds ?? [],
       hideCampaign: opts.hideCampaign,
       assignment: opts.assignment,
+      view: opts.view,
+      assignedTo: opts.assignedTo,
       userId: opts.userId,
       search: opts.search,
       recordFilters: opts.recordFilters,
@@ -6630,6 +6639,17 @@ export class ChatsService {
     }
 
 
+    if (opts.assignedTo) {
+      qb.andWhere('record.assigned_to = :filterAgentId', { filterAgentId: opts.assignedTo });
+    }
+    if (opts.view === 'unread') {
+      qb.andWhere('conv.unread_count > 0');
+    } else if (opts.view === 'unanswered') {
+      // Sin responder: el último mensaje de la conversación (sin contar notas internas) es del contacto.
+      qb.andWhere(
+        `(SELECT m.direction FROM messages m WHERE m.conversation_id = conv.id AND m.message_type <> 'note' ORDER BY m.created_at DESC LIMIT 1) = 'inbound'`,
+      );
+    }
     // Reglas de filtro sobre campos del contacto vinculado (record).
     if (opts.recordFilters && opts.recordFilters.length > 0) {
       this.applyRecordFilters(qb, opts.recordFilters);

@@ -324,12 +324,17 @@ export class SurveySyncService {
         const clients = await this.pullLocked(tenantId, 'organization', (raw) => this.applyInbound(tenantId, raw), 'organization', 1, undefined, batch?.entities.organization);
         // Encuestadores de Survey → contactos de la base central (entidad «user» en Survey).
         const people = await this.pullLocked(tenantId, 'contact', (raw) => this.contacts.applyInbound(tenantId, raw), 'user', 1, (page) => this.contacts.applyBatch(tenantId, page), batch?.entities.user);
+        // Última liquidación de cada encuestador (después de los encuestadores, a cuyas personas se pasa).
+        // Con la lectura conjunta, una versión de Survey sin liquidaciones simplemente no las trae (sin otra llamada).
+        const liquidationPage = batch ? (batch.entities.liquidation ?? { items: [], has_more: false }) : undefined;
+        const liquidations = await this.pullLocked(tenantId, 'liquidation', async () => undefined, 'liquidation', 1, (page) => this.contacts.applyLiquidations(tenantId, page), liquidationPage);
+        if (people && !liquidations) await this.contacts.refreshLiquidationFields(tenantId).catch(() => 0);
         const projects = await this.pullLocked(tenantId, 'project', (raw) => this.projects.applyInbound(tenantId, raw), 'project', 1, undefined, batch?.entities.project);
         // Quién está en qué proyecto (después de encuestadores y proyectos, de los que depende).
         const members = await this.pullLocked(tenantId, 'membership', async () => undefined, 'membership', 1, (page) => this.memberships.applyBatch(tenantId, page), batch?.entities.membership);
         // Los segmentos dependen de que el proyecto ya esté vinculado.
         const segments = await this.segments.pull(tenantId, batch ? { projectIds: batch.segmentProjects, items: batch.segments } : undefined);
-        return clients + people + projects + members + segments;
+        return clients + people + liquidations + projects + members + segments;
       } finally {
         await qr.query('SELECT pg_advisory_unlock($1, hashtext($2))', [PULL_LOCK_KEY, tenantId]).catch(() => undefined);
       }
@@ -374,7 +379,7 @@ export class SurveySyncService {
    * Primera página de clientes, encuestadores, proyectos y vinculaciones, más los segmentos de los
    * proyectos vinculados, en una sola llamada a Survey. Si falla, cada entidad se lee por separado.
    */
-  private async fetchBatch(tenantId: string): Promise<{ entities: Record<'organization' | 'user' | 'project' | 'membership', ChangesPage>; segmentProjects: number[]; segments: Record<string, unknown>[] } | null> {
+  private async fetchBatch(tenantId: string): Promise<{ entities: Record<'organization' | 'user' | 'project' | 'membership', ChangesPage> & { liquidation?: ChangesPage }; segmentProjects: number[]; segments: Record<string, unknown>[] } | null> {
     const cursors = await this.ds.getRepository(SurveySyncCursor).find({ where: { tenantId } });
     const at = (entity: string) => {
       const c = cursors.find((x) => x.entity === entity);
@@ -387,7 +392,7 @@ export class SurveySyncService {
     const segmentProjects = segmentsSyncEnabled() ? linked.map((p) => Number(p.survey_id)) : [];
     try {
       const res = await this.post('/smarter_sync/batch_changes', {
-        cursors: { organization: at('organization'), user: at('contact'), project: at('project'), membership: at('membership') },
+        cursors: { organization: at('organization'), user: at('contact'), project: at('project'), membership: at('membership'), liquidation: at('liquidation') },
         limit: PULL_PAGE,
         segment_projects: segmentProjects,
       });

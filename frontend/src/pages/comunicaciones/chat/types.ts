@@ -87,6 +87,8 @@ export interface TenantMember {
 
 // Filtro de asignación para la lista de conversaciones.
 export type AssignmentFilter = "all" | "unassigned" | "mine";
+// Vista de la lista: todas, con mensajes sin leer, o sin responder (último mensaje del contacto).
+export type ViewFilter = "all" | "unread" | "unanswered";
 
 export const STATUS_OPTIONS = [
   { value: "lead", label: "Lead", color: "bg-blue-500" },

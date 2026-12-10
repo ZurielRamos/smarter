@@ -67,6 +67,22 @@ suite('Vinculaciones de Survey → membresías (PostgreSQL)', () => {
     await ds.query('DELETE FROM contact_sync_queue');
     await ds.query(`INSERT INTO survey_contact_links (tenant_id, survey_user_id, record_id) VALUES ($1, 10, $2), ($1, 11, $3)`, [ORG.id, ana.id, luis.id]);
   });
+  it('última liquidación de Survey: se guarda por encuestador y pasa a su persona (también si se liga después)', async () => {
+    await ds.query('DELETE FROM survey_user_liquidations');
+    const n = await sync.contacts.applyLiquidations(ORG.id, [
+      { id: 10, ultima_liquidacion: '2026-11-20', liquidaciones: 4, modified: '2026-11-21 10:00:00' },
+      { id: 99, ultima_liquidacion: '2026-10-01', liquidaciones: 1, modified: '2026-11-21 10:00:00' }, // aún sin persona
+      { id: 11, ultima_liquidacion: null, liquidaciones: 0, modified: '2026-11-21 10:00:00' },
+    ]);
+    expect(n).toBe(2);
+    expect((await records().findOneByOrFail({ id: ana.id })).customData).toMatchObject({ ultima_liquidacion: '2026-11-20', liquidaciones_survey: 4 });
+    expect((await records().findOneByOrFail({ id: luis.id })).customData).toMatchObject({ ultima_liquidacion: null, liquidaciones_survey: 0 });
+    expect(await sync.contacts.refreshLiquidationFields(ORG.id)).toBe(0); // sin cambios, no reescribe
+    const pedro = await mk(ORG, { firstName: 'Pedro', documentNumber: '3055' } as any);
+    await ds.query(`INSERT INTO survey_contact_links (tenant_id, survey_user_id, record_id) VALUES ($1, 99, $2)`, [ORG.id, pedro.id]);
+    expect(await sync.contacts.refreshLiquidationFields(ORG.id)).toBe(1);
+    expect((await records().findOneByOrFail({ id: pedro.id })).customData).toMatchObject({ ultima_liquidacion: '2026-10-01', liquidaciones_survey: 1 });
+  });
   it('sincronización a demanda de un proyecto: trae todas sus vinculaciones de Survey y actualiza los contratos', async () => {
     jest.spyOn(sync, 'isSyncedTenant').mockResolvedValue(true);
     const post = jest.spyOn(sync, 'post').mockResolvedValue({ status: 200, body: { ok: true, users: [], memberships: [row({ accept: 0, enviado_firma: 1 }), row({ id: 2, user_id: 11, accept: 1 })] } } as any);
@@ -255,7 +271,7 @@ suite('Vinculaciones de Survey → membresías (PostgreSQL)', () => {
       await net.ensureContractFields();
       await net.ensureContractFields();
       const defs = await ds.query(`SELECT field_key, field_type FROM custom_fields WHERE tenant_id = $1 ORDER BY sort_order`, [ORG.id]);
-      expect(defs).toEqual([{ field_key: 'ha_firmado_contrato', field_type: 'boolean' }, { field_key: 'proyectos_contrato_firmado', field_type: 'text' }]);
+      expect(defs).toEqual([{ field_key: 'ha_firmado_contrato', field_type: 'boolean' }, { field_key: 'proyectos_contrato_firmado', field_type: 'text' }, { field_key: 'ultima_liquidacion', field_type: 'date' }, { field_key: 'liquidaciones_survey', field_type: 'number' }]);
     });
   });
   describe('campos de Reclutamiento en la cuenta proyecto', () => {

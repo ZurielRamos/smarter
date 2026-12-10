@@ -62,6 +62,9 @@ export const hashSurveyPerson = (p: SurveyPerson) => createHash('sha256').update
  * Por teléfono no se juntan dos cédulas distintas (un teléfono compartido no junta a dos personas).
  * Los datos bancarios y los documentos no se traen (los documentos son por proyecto).
  */
+/** Campos de la persona central con su última liquidación en Survey (fecha AAAA-MM-DD y cuántas tiene). */
+export const LIQUIDATION_FIELDS = { last: 'ultima_liquidacion', total: 'liquidaciones_survey' } as const;
+
 export class SurveyContactSync {
   private readonly logger = new Logger('SurveyContactSync');
 
@@ -71,6 +74,40 @@ export class SurveyContactSync {
     return this.core.ds;
   }
 
+  /** Últimas liquidaciones de Survey (entidad «liquidation»): se guardan por encuestador y se pasan a su persona. */
+  async applyLiquidations(orgId: string, raws: Record<string, unknown>[]): Promise<number> {
+    const rows = raws
+      .map((r) => ({ id: Number(r.id), last: typeof r.ultima_liquidacion === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.ultima_liquidacion) ? r.ultima_liquidacion : null, total: Number(r.liquidaciones) || 0 }))
+      .filter((r) => Number.isInteger(r.id) && r.id > 0);
+    if (!rows.length) return 0;
+    await this.ds.query(
+      `INSERT INTO survey_user_liquidations (tenant_id, survey_user_id, last_at, total, updated_at)
+       SELECT $1, v.id, v.last::date, v.total, now() FROM jsonb_to_recordset($2::jsonb) AS v(id int, last text, total int)
+       ON CONFLICT (tenant_id, survey_user_id) DO UPDATE SET last_at = EXCLUDED.last_at, total = EXCLUDED.total, updated_at = now()`,
+      [orgId, JSON.stringify(rows)],
+    );
+    return this.refreshLiquidationFields(orgId);
+  }
+
+  /**
+   * Pasa la última liquidación a las personas ligadas a su usuario de Survey (campos `ultima_liquidacion` y
+   * `liquidaciones_survey`). Solo escribe las que cambian; sirve también para quienes se ligaron después.
+   */
+  async refreshLiquidationFields(orgId: string): Promise<number> {
+    const res = await this.ds.query(
+      `UPDATE clients c SET custom_data = coalesce(c.custom_data, '{}'::jsonb)
+              || jsonb_build_object('${LIQUIDATION_FIELDS.last}', to_char(v.last_at, 'YYYY-MM-DD'), '${LIQUIDATION_FIELDS.total}', v.total)
+         FROM (SELECT DISTINCT ON (l.record_id) l.record_id, s.last_at, s.total
+                 FROM survey_contact_links l JOIN survey_user_liquidations s ON s.tenant_id = l.tenant_id AND s.survey_user_id = l.survey_user_id
+                WHERE l.tenant_id = $1 ORDER BY l.record_id, s.last_at DESC NULLS LAST) v
+        WHERE c.id = v.record_id
+          AND (c.custom_data ->> '${LIQUIDATION_FIELDS.last}' IS DISTINCT FROM to_char(v.last_at, 'YYYY-MM-DD')
+               OR (c.custom_data ->> '${LIQUIDATION_FIELDS.total}')::int IS DISTINCT FROM v.total)
+        RETURNING c.id`,
+      [orgId],
+    );
+    return Array.isArray(res?.[0]) ? res[0].length : Array.isArray(res) ? res.length : 0;
+  }
   async applyInbound(orgId: string, raw: Record<string, unknown>): Promise<'created' | 'updated' | 'linked' | 'echo' | 'skipped'> {
     const person = normalizeSurveyUser(raw);
     if (!Number.isInteger(person.surveyUserId) || person.surveyUserId <= 0) return 'skipped';
