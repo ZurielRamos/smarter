@@ -729,6 +729,9 @@ export function WooCommerceIntegration() {
                                       const matches = bodyText.match(/\{\{\d+\}\}/g) || [];
                                       const mapping: Record<string, string> = {};
                                       matches.forEach((m: string) => { mapping[m.replace(/[{}]/g, "")] = ""; });
+                                      (tpl.components?.find((c: any) => c.type === "BUTTONS")?.buttons || []).forEach((b: any, idx: number) => {
+                                        if (String(b.type).toUpperCase() === "URL" && /\{\{\d+\}\}/.test(b.url || "")) mapping[`button_${idx}`] = "";
+                                      });
                                       setFormConfig({ ...formConfig, templateName: tpl.name, templateLanguage: tpl.language, variableMapping: mapping });
                                     }}
                                     placeholder="Seleccionar plantilla..."
@@ -750,9 +753,12 @@ export function WooCommerceIntegration() {
                                   <label className="text-xs font-medium text-foreground mb-1 block">Mapeo de variables</label>
                                   <p className="text-[10px] text-muted-foreground mb-2">Asigna datos de WooCommerce a cada variable de la plantilla</p>
                                   <div className="space-y-2">
-                                    {Object.keys(formConfig.variableMapping).sort((a, b) => Number(a) - Number(b)).map((varNum) => (
+                                    {Object.keys(formConfig.variableMapping).sort((a, b) => (/^\d+$/.test(a) ? Number(a) : 1e6) - (/^\d+$/.test(b) ? Number(b) : 1e6)).map((varNum) => {
+                                      const btnIdx = varNum.startsWith("button_") ? Number(varNum.slice(7)) : null;
+                                      const btnLabel = btnIdx !== null ? whatsappTemplates.find((t) => t.name === formConfig.templateName)?.components?.find((c: any) => c.type === "BUTTONS")?.buttons?.[btnIdx]?.text : null;
+                                      return (
                                       <div key={varNum} className="flex items-center gap-2 p-2.5 rounded-lg bg-muted border border-border">
-                                        <span className="text-xs font-mono text-muted-foreground w-12 shrink-0">{`{{${varNum}}}`}</span>
+                                        <span className="text-xs font-mono text-muted-foreground w-20 shrink-0 truncate" title={btnLabel ? `Enlace del botón "${btnLabel}"` : undefined}>{btnIdx !== null ? `🔗 ${btnLabel || btnIdx + 1}` : `{{${varNum}}}`}</span>
                                         <span className="text-xs text-muted-foreground">→</span>
                                         <Dropdown
                                           value={(formConfig.variableMapping as any)?.[varNum] || ""}
@@ -769,7 +775,8 @@ export function WooCommerceIntegration() {
                                           className="flex-1"
                                         />
                                       </div>
-                                    ))}
+                                      );
+                                    })}
                                   </div>
 
                                   {/* Preview */}

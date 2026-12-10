@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { withMessagingAccount } from '../chats/whatsapp-messaging-account.util';
+import { bodyVariableValues, buildUrlButtonComponents } from '../chats/template-url-button.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ContactEvent } from './contact-event.entity';
@@ -233,13 +234,14 @@ export class ContactEventsService {
     // Send via Meta Cloud API
     const cleanPhone = phone.startsWith('+') ? phone.slice(1) : phone;
     const components: any[] = [];
-    const bodyParams = Object.entries(resolvedVars)
-      .sort(([a], [b]) => Number(a) - Number(b))
-      .map(([, value]) => ({ type: 'text', text: value }));
+    const bodyParams = bodyVariableValues(resolvedVars).map((value) => ({ type: 'text', text: value }));
 
     if (bodyParams.length > 0) {
       components.push({ type: 'body', parameters: bodyParams });
     }
+
+    // Botones URL dinámicos (claves button_<índice> del mapeo).
+    components.push(...buildUrlButtonComponents(resolvedVars));
 
     const templateLanguage = hook.config.templateLanguage || 'es';
 

@@ -19,6 +19,7 @@ interface WhatsAppTemplate {
     text?: string;
     format?: string;
     example?: { body_text?: string[][] };
+    buttons?: Array<{ type: string; text?: string; url?: string }>;
   }>;
 }
 
@@ -34,6 +35,12 @@ interface Props {
   inboxId?: string | null;
 }
 
+function getUrlButtons(t: WhatsAppTemplate): Array<{ idx: number; text?: string; url?: string }> {
+  const btns = t.components.find((c) => c.type === "BUTTONS")?.buttons || [];
+  return btns
+    .map((b, idx) => ({ idx, text: b.text, url: b.url, type: b.type }))
+    .filter((b) => String(b.type).toUpperCase() === "URL" && /\{\{\d+\}\}/.test(b.url || ""));
+}
 export function WhatsAppTemplateSelector({
   selectedTemplate,
   selectedLanguage,
@@ -102,12 +109,13 @@ export function WhatsAppTemplateSelector({
       const num = m.replace(/[{}]/g, "");
       newMapping[num] = "";
     });
+    getUrlButtons(template).forEach((b) => { newMapping[`button_${b.idx}`] = ""; });
     onMappingChange(newMapping);
     setShowDropdown(false);
   };
 
   const addVariable = () => {
-    const keys = Object.keys(variableMapping).map(Number);
+    const keys = Object.keys(variableMapping).filter((k) => /^\d+$/.test(k)).map(Number);
     const newNum = keys.length > 0 ? Math.max(...keys) + 1 : 1;
     onMappingChange({ ...variableMapping, [String(newNum)]: "" });
   };
@@ -118,7 +126,8 @@ export function WhatsAppTemplateSelector({
     onMappingChange(updated);
   };
 
-  const variableKeys = Object.keys(variableMapping || {}).sort((a, b) => Number(a) - Number(b));
+  const variableKeys = Object.keys(variableMapping || {}).filter((k) => /^\d+$/.test(k)).sort((a, b) => Number(a) - Number(b));
+  const urlButtons = currentTemplate ? getUrlButtons(currentTemplate) : [];
 
   // Build preview text
   const getPreviewText = () => {
@@ -258,6 +267,26 @@ export function WhatsAppTemplateSelector({
             </div>
           )}
 
+          {/* Botones URL dinámicos */}
+          {urlButtons.length > 0 && (
+            <div className="mb-5">
+              <label className="text-sm font-medium text-foreground block mb-1">Botones con enlace dinámico</label>
+              <p className="text-[11px] text-muted-foreground mb-2">Meta exige un valor para la variable de la URL en cada envío. Elige el dato que va al final del enlace.</p>
+              <div className="space-y-2">
+                {urlButtons.map((b) => (
+                  <div key={b.idx} className="flex items-center gap-2 p-2.5 rounded-lg bg-muted border border-border">
+                    <span className="text-xs text-foreground w-28 shrink-0 truncate" title={b.url}>{b.text || `Botón ${b.idx + 1}`}</span>
+                    <span className="text-xs text-muted-foreground">→</span>
+                    <FieldDropdown
+                      value={variableMapping[`button_${b.idx}`] || ""}
+                      options={fields}
+                      onChange={(val) => onMappingChange({ ...variableMapping, [`button_${b.idx}`]: val })}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {/* Preview */}
           <div className="mb-5 rounded-xl border border-green-200 dark:border-green-500/25 bg-green-50/50 dark:bg-green-500/5 overflow-hidden">
             <div className="px-4 py-2 bg-green-100/60 dark:bg-green-500/10 border-b border-green-200 dark:border-green-500/25">

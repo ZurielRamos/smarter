@@ -171,7 +171,7 @@ export function TemplateConfigModal({ template, conversationId, senderId, contac
     return footer?.text || "";
   };
 
-  const getButtons = (): Array<{ type: string; text: string }> => {
+  const getButtons = (): Array<{ type: string; text: string; url?: string }> => {
     const btns = template.components.find((c) => c.type === "BUTTONS");
     return btns?.buttons || [];
   };
@@ -208,7 +208,12 @@ export function TemplateConfigModal({ template, conversationId, senderId, contac
   const buttons = getButtons();
   const bodyVarCount = getVariableCount(bodyText);
   const headerVarCount = getVariableCount(headerText);
-  const hasVariables = bodyVarCount > 0 || headerVarCount > 0 
+  // Botones URL con variable: Meta exige su valor en cada envío.
+  const urlButtons = buttons
+    .map((b, idx) => ({ idx, text: b.text, url: b.url, type: b.type }))
+    .filter((b) => b.type === "URL" && /\{\{\d+\}\}/.test(b.url || ""));
+  const missingUrlValue = urlButtons.some((b) => !resolveContactField(variables[`b${b.idx}`] || "").trim());
+  const hasVariables = bodyVarCount > 0 || headerVarCount > 0 || urlButtons.length > 0
     || !!template.components.find((c) => c.type === "HEADER" && (c.format === "IMAGE" || c.format === "VIDEO" || c.format === "DOCUMENT"))
     || !!template.components.find((c) => c.type === "CAROUSEL");
 
@@ -253,6 +258,14 @@ export function TemplateConfigModal({ template, conversationId, senderId, contac
       });
     }
 
+    urlButtons.forEach((b) => {
+      components.push({
+        type: "button",
+        sub_type: "url",
+        index: String(b.idx),
+        parameters: [{ type: "text", text: resolveContactField(variables[`b${b.idx}`] || "").trim() }],
+      });
+    });
     // Carousel cards
     const carousel = template.components.find((c) => c.type === "CAROUSEL");
     if (carousel?.cards && carouselImages.length > 0) {
@@ -462,6 +475,27 @@ export function TemplateConfigModal({ template, conversationId, senderId, contac
                     ))}
                   </>
                 )}
+                {urlButtons.length > 0 && (
+                  <>
+                    <p className="text-[11px] font-medium text-muted-foreground mt-2">Enlaces de botones</p>
+                    {urlButtons.map((b) => (
+                      <div key={`b${b.idx}`}>
+                        <label className="block text-[11px] text-muted-foreground mb-1">{`"${b.text}" · parte final de la URL`}</label>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={variables[`b${b.idx}`] || ""}
+                            onChange={(e) => setVariables({ ...variables, [`b${b.idx}`]: e.target.value })}
+                            placeholder="Ej: pedido/123"
+                            className="flex-1 px-3 py-2 border border-border bg-background text-foreground placeholder:text-muted-foreground rounded-lg text-sm outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-200"
+                          />
+                          <ContactFieldPicker onSelect={(val) => setVariables({ ...variables, [`b${b.idx}`]: val })} />
+                        </div>
+                        <p className="text-[10px] text-muted-foreground mt-1 truncate">{b.url}</p>
+                      </div>
+                    ))}
+                  </>
+                )}
                 {/* Carousel card images */}
                 {template.components.find((c) => c.type === "CAROUSEL") && (() => {
                   const carousel = template.components.find((c) => c.type === "CAROUSEL") as any;
@@ -520,7 +554,7 @@ export function TemplateConfigModal({ template, conversationId, senderId, contac
             </button>
             <button
               onClick={handleSend}
-              disabled={sending}
+              disabled={sending || missingUrlValue}
               className="px-5 py-2 text-sm rounded-lg bg-green-600 hover:bg-green-700 text-white font-medium disabled:opacity-50 transition-colors"
             >
               {sending ? "Enviando..." : "Enviar plantilla"}

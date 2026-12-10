@@ -1,6 +1,7 @@
 
 import { withMessagingAccount } from './whatsapp-messaging-account.util';
 import { withOtpButtonComponents } from './whatsapp-otp-button.util';
+import { urlButtonExampleSuffix } from './template-url-button.util';
 import {
   COEXISTENCE_SUBSCRIBED_FIELDS,
   COEXISTENCE_SYNC_WINDOW_MS,
@@ -3342,9 +3343,12 @@ export class ChatsService {
         const buttons: any[] = Array.isArray(comp?.buttons) ? comp.buttons : [];
         buttons.forEach((btn: any, idx: number) => {
           const btnType = String(btn?.type || '').toUpperCase();
-          const example = Array.isArray(btn?.example)
-            ? btn.example[0]
-            : btn?.example;
+          const example =
+            btnType === 'URL'
+              ? urlButtonExampleSuffix(btn)
+              : Array.isArray(btn?.example)
+                ? btn.example[0]
+                : btn?.example;
           // Botón URL dinámico: la URL contiene una variable {{1}}.
           if (btnType === 'URL' && countVars(btn?.url) > 0) {
             components.push({

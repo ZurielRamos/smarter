@@ -1,5 +1,6 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { withMessagingAccount } from '../chats/whatsapp-messaging-account.util';
+import { bodyVariableValues, buildUrlButtonComponents } from '../chats/template-url-button.util';
 import { Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
@@ -784,13 +785,14 @@ export class CampaignSendWorker extends WorkerHost {
       }
     }
 
-    const bodyParams = Object.entries(variables)
-      .sort(([a], [b]) => Number(a) - Number(b))
-      .map(([, value]) => ({ type: 'text', text: value }));
+    const bodyParams = bodyVariableValues(variables).map((value) => ({ type: 'text', text: value }));
 
     if (bodyParams.length > 0) {
       components.push({ type: 'body', parameters: bodyParams });
     }
+
+    // Botones URL dinámicos: sin su parámetro Meta rechaza el envío.
+    components.push(...buildUrlButtonComponents(variables, templateComponents));
 
     // Destinatario: si es un BSUID de identidad (p. ej. "CO.123...") se envía en
     // `recipient`; si es teléfono/wa_id, en `to` (sin el prefijo +).
@@ -1349,6 +1351,7 @@ export class CampaignSendWorker extends WorkerHost {
               renderedContent = bodyComp.text;
               if (campaign.whatsappVariableMapping && client) {
                 for (const [pos, field] of Object.entries(campaign.whatsappVariableMapping)) {
+                  if (!/^\d+$/.test(pos)) continue;
                   renderedContent = renderedContent.replace(`{{${pos}}}`, this.getClientField(client, field));
                 }
               }
