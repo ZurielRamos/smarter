@@ -12,6 +12,8 @@ export interface RecordFilter {
 }
 
 export const MAX_RECORD_FILTERS = 30;
+/** Filtro virtual de las cuentas de reclutamiento: contratados (firmado o activo) sin ninguna encuesta. */
+export const RECRUITMENT_CONTRACTED_IDLE_FILTER = 'recruitment.contractedIdle';
 
 export const FILTER_OPERATORS = new Set([
   'equals',

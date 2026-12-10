@@ -189,7 +189,7 @@ export function RecruitmentDashboard({ tenantId, tenantName }: { tenantId: strin
   const metrics = data && pr
     ? [
         { label: "Conversión a contrato", value: `${pct(reached(3), reached(0))}%`, hint: `${fmt(reached(3))} de ${fmt(reached(0))} personas firmaron` },
-        { label: "Contratados sin encuestas", value: fmt(pr.contractedIdle), hint: `${pct(pr.contractedIdle, pr.contracted)}% de ${fmt(pr.contracted)} con contrato`, warn: pr.contractedIdle > 0 },
+        { label: "Contratados sin encuestas", value: fmt(pr.contractedIdle), hint: `${pct(pr.contractedIdle, pr.contracted)}% de ${fmt(pr.contracted)} con contrato`, warn: pr.contractedIdle > 0, to: `/${slug}/clients?filtro=contratados-sin-encuestas` },
         { label: "Firma → 1.ª encuesta", value: pr.daysToFirstSurvey == null ? "—" : `${fmt(pr.daysToFirstSurvey)} días`, hint: "Mediana desde la firma del contrato" },
         { label: "Encuestas por encuestador al día", value: data.surveyors.perDay == null ? "—" : fmt(data.surveyors.perDay), hint: "Promedio en los días que encuestó" },
         { label: "Dejaron de encuestar", value: fmt(pr.stalled7), hint: `De ${fmt(pr.producing)} que han encuestado, ninguna en 7 días`, warn: pr.stalled7 > 0 },
@@ -290,13 +290,28 @@ export function RecruitmentDashboard({ tenantId, tenantName }: { tenantId: strin
                 <h2 className="mb-1 text-sm font-semibold text-foreground">Métricas del reclutamiento</h2>
                 <p className="mb-4 text-xs text-muted-foreground">Conversión, arranque y continuidad de los encuestadores</p>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-                  {metrics.map((m) => (
-                    <div key={m.label} className={`rounded-xl border p-3 ${m.warn ? "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30" : "border-border bg-muted/30"}`}>
-                      <p className="text-xs text-muted-foreground">{m.label}</p>
-                      <p className="mt-1 text-xl font-bold text-foreground">{m.value}</p>
-                      <p className="text-[11px] text-muted-foreground">{m.hint}</p>
-                    </div>
-                  ))}
+                  {metrics.map((m) => {
+                    const box = `rounded-xl border p-3 ${m.warn ? "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30" : "border-border bg-muted/30"}`;
+                    const body = (
+                      <>
+                        <p className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                          {m.label}
+                          {m.to && <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
+                        </p>
+                        <p className="mt-1 text-xl font-bold text-foreground">{m.value}</p>
+                        <p className="text-[11px] text-muted-foreground">{m.hint}</p>
+                      </>
+                    );
+                    return m.to ? (
+                      <Link key={m.label} to={m.to} title="Ver los contactos" className={`${box} block transition-shadow hover:shadow-md hover:ring-1 hover:ring-amber-400`}>
+                        {body}
+                      </Link>
+                    ) : (
+                      <div key={m.label} className={box}>
+                        {body}
+                      </div>
+                    );
+                  })}
                 </div>
                 <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_16rem]">
                   <div>

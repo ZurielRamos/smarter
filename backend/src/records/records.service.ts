@@ -17,7 +17,7 @@ import {
   stripReadOnlyRecordFields,
 } from './attribution-fields';
 import { customDataText } from './sql-safe';
-import { isUuid, parseRecordFilters, type RecordFilter } from './record-filters';
+import { isUuid, parseRecordFilters, type RecordFilter, RECRUITMENT_CONTRACTED_IDLE_FILTER } from './record-filters';
 import { PhoneValidator } from '../etl/validators/phone.validator';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -633,6 +633,20 @@ export class RecordsService {
     filters.forEach((f, idx) => {
       const paramKey = `fv_${idx}`;
       const value = (f.value ?? '').trim();
+      // Reclutamiento: «con contrato y sin encuestas». Misma definición que la tarjeta «Contratados sin encuestas»
+      // del panel: membresía firmada o activa del proyecto y ninguna encuesta registrada para la persona.
+      if (f.field === RECRUITMENT_CONTRACTED_IDLE_FILTER) {
+        if (f.operator !== 'equals' && f.operator !== 'not_equals') throw new BadRequestException('Usa «es igual a» o «no es igual a» con este filtro');
+        const yes = /^(true|s[ií]|1|yes)$/i.test(value);
+        const no = /^(false|no|0)$/i.test(value);
+        if (!yes && !no) throw new BadRequestException('El valor del filtro debe ser Sí o No');
+        const idle = `EXISTS (SELECT 1 FROM project_members pm
+                        LEFT JOIN recruitment_project rp ON rp.tenant_id = pm.project_tenant_id
+                        LEFT JOIN recruitment_surveyor_scores s ON s.project_id = rp.id AND s.record_id = pm.project_record_id
+                       WHERE pm.project_record_id = client.id AND pm.status IN ('contract_signed', 'active') AND coalesce(s.total, 0) = 0)`;
+        qb.andWhere(yes === (f.operator === 'equals') ? idle : `NOT ${idle}`);
+        return;
+      }
 
       const isCustom = !this.QUERY_COLUMNS.has(f.field);
       const col = isCustom ? customDataText('client', f.field) : `client.${this.toSnakeCase(f.field)}`;

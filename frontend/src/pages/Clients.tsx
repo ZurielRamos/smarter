@@ -212,6 +212,18 @@ export function Clients() {
     const list = JSON.parse(apiFiltersKey) as Array<{ field: string; operator: string; value: string }>;
     return list.length > 0 ? list : undefined;
   }, [apiFiltersKey]);
+  // Llegada desde el panel de reclutamiento («Contratados sin encuestas»): deja solo ese filtro y limpia la URL.
+  useEffect(() => {
+    if (searchParams.get("filtro") !== "contratados-sin-encuestas") return;
+    setAdvancedFilters([{ id: `idle-${Date.now()}`, field: "recruitment.contractedIdle", operator: "equals", value: "true" }]);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("filtro");
+      next.set("page", "1");
+      return next;
+    }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
   // Al cambiar los filtros se vuelve a la primera página.
   const firstFiltersRun = useRef(true);
   useEffect(() => {
@@ -228,6 +240,33 @@ export function Clients() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiFiltersKey]);
+  // Cuentas de reclutamiento: filtro propio «Con contrato y sin encuestas» (no es un campo guardado del contacto).
+  const filterFields = useMemo<CustomField[]>(
+    () =>
+      recruitmentAccount
+        ? [
+            ...customFields,
+            {
+              id: "recruitment.contractedIdle",
+              tenantId,
+              fieldKey: "recruitment.contractedIdle",
+              fieldLabel: "Con contrato y sin encuestas",
+              fieldType: "boolean",
+              fieldGroup: "Reclutamiento",
+              options: null,
+              isRequired: false,
+              isSystem: false,
+              isUnique: false,
+              isNullable: true,
+              defaultValue: null,
+              validations: null,
+              sortOrder: -1,
+              createdAt: "",
+            },
+          ]
+        : customFields,
+    [customFields, recruitmentAccount, tenantId],
+  );
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [, startTransition] = useTransition();
 
@@ -903,7 +942,7 @@ export function Clients() {
           onClose={() => setFilterPanelOpen(false)}
           filters={advancedFilters}
           onChange={setAdvancedFilters}
-          fields={customFields}
+          fields={filterFields}
         />
 
         {(!mounted || (loading && viewMode === "list")) ? (
