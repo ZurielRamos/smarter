@@ -67,6 +67,23 @@ suite('Vinculaciones de Survey → membresías (PostgreSQL)', () => {
     await ds.query('DELETE FROM contact_sync_queue');
     await ds.query(`INSERT INTO survey_contact_links (tenant_id, survey_user_id, record_id) VALUES ($1, 10, $2), ($1, 11, $3)`, [ORG.id, ana.id, luis.id]);
   });
+  it('sincronización a demanda de un proyecto: trae todas sus vinculaciones de Survey y actualiza los contratos', async () => {
+    jest.spyOn(sync, 'isSyncedTenant').mockResolvedValue(true);
+    const post = jest.spyOn(sync, 'post').mockResolvedValue({ status: 200, body: { ok: true, users: [], memberships: [row({ accept: 0, enviado_firma: 1 }), row({ id: 2, user_id: 11, accept: 1 })] } } as any);
+    expect(await sync.syncProjectMembers(ORG.id, 100)).toEqual({ users: 0, memberships: 2, skipped: 0 });
+    expect(post).toHaveBeenCalledWith('/smarter_sync/project_members', { proyecto_id: 100 });
+    const m = await members();
+    expect(m.map((x) => [x.master_record_id, x.status, x.project_tenant_id])).toEqual([
+      [ana.id, 'contract_sent', ACTIVE.id],
+      [luis.id, 'contract_signed', ACTIVE.id],
+    ]);
+    post.mockResolvedValue({ status: 200, body: { ok: true, users: [], memberships: [row({ accept: 1 })] } } as any);
+    await sync.syncProjectMembers(ORG.id, 100);
+    expect((await members())[0].status).toBe('contract_signed');
+    post.mockResolvedValue({ status: 500, body: { ok: false, message: 'caído' } } as any);
+    await expect(sync.syncProjectMembers(ORG.id, 100)).rejects.toThrow('Survey respondió 500: caído');
+    jest.restoreAllMocks();
+  });
   it('proyecto sin cuenta en Smarter: queda solo como historial, sin contactos locales', async () => {
     const r = await sync.memberships.applyBatch(ORG.id, [row({ proyecto_id: 999, proyecto: 'Viejo' }), row({ id: 2, user_id: 11, proyecto_id: 999, accept: 0, enviado_firma: 0 })]);
     expect(r).toMatchObject({ upserted: 2, skipped: 0, projects: [] });

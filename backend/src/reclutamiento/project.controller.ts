@@ -54,6 +54,11 @@ export class ProjectController {
     return this.project.sheetTabs(tenantId, sheetId);
   }
 
+  /** Sincroniza ahora los estados de los contratos desde Survey (menú de Contactos de la cuenta). */
+  @Post('survey-contracts/sync')
+  syncSurveyContracts(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
+    return this.project.syncSurveyContracts(tenantId);
+  }
   @Get('survey-projects')
   surveyProjects(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
     return this.project.surveyProjects(tenantId);

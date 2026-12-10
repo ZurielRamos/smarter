@@ -130,7 +130,7 @@ export const ConversationList = memo(function ConversationList({
   );
 
   return (
-    <div className="w-80 border-r border-border flex flex-col shrink-0">
+    <div className="w-72 border-r border-border flex flex-col shrink-0">
       {/* Header with filters */}
       <div className="px-3 py-2.5 border-b border-border">
         <div className="flex items-center justify-between">

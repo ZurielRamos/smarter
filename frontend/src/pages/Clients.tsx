@@ -86,6 +86,9 @@ export function Clients() {
   const tenantId = tenantRole?.tenantId || "";
   // Organización Research: el tablero agrupa por el estado de la persona en la red (no por el estado CRM).
   const researchOrg = !!tenantRole?.tenant?.isOrganization && tenantRole?.tenant?.features?.research === true;
+  // Cuenta reclutadora: sincronizar a demanda los estados de los contratos desde su proyecto de Survey.
+  const recruitmentAccount = !!tenantRole?.tenant?.features?.reclutamiento;
+  const [syncingContracts, setSyncingContracts] = useState(false);
   const NETWORK_FIELD = "custom_estado_red";
 
   const [clients, setClients] = useState<ClientRecord[]>([]);
@@ -774,6 +777,37 @@ export function Clients() {
                   </button>
                   <div className="border-t border-border my-1" />
                   <p className="px-3 py-1 text-[10px] font-semibold text-muted-foreground uppercase">Sincronizar</p>
+                  {recruitmentAccount && (
+                    <button
+                      disabled={syncingContracts}
+                      onClick={async () => {
+                        setDropdownOpen(false);
+                        setSyncingContracts(true);
+                        const id = toast.loading("Sincronizando los contratos con Survey…");
+                        try {
+                          const token = localStorage.getItem("token");
+                          const { data } = await axios.post<{ users: number; memberships: number; skipped: number }>(
+                            `${import.meta.env.VITE_API_URL || "/api"}/reclutamiento/${tenantId}/project/survey-contracts/sync`,
+                            {},
+                            { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+                          );
+                          toast.success(
+                            `Contratos sincronizados: ${data.memberships.toLocaleString("es-CO")} encuestadores${data.skipped ? ` · ${data.skipped.toLocaleString("es-CO")} sin persona en la base central` : ""}`,
+                            { id },
+                          );
+                          await loadClients();
+                        } catch (e: any) {
+                          toast.error(e?.response?.data?.message || "No se pudieron sincronizar los contratos", { id });
+                        } finally {
+                          setSyncingContracts(false);
+                        }
+                      }}
+                      className="flex items-center gap-2 w-full px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+                    >
+                      {syncingContracts ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : <RotateCcw className="h-4 w-4 text-brand-600" />}
+                      Contratos de Survey
+                    </button>
+                  )}
                   <button
                     onClick={() => { setDropdownOpen(false); }}
                     className="flex items-center gap-2 w-full px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"

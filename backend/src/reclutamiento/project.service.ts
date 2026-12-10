@@ -1,5 +1,5 @@
 import { GoogleSheetsService, parseSheetId } from '../google-sheets/google-sheets.service';
-import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { Tenant } from '../tenants/tenant.entity';
@@ -261,6 +261,16 @@ export class ProjectService {
       take: 2000,
     });
     return rows.map((o) => ({ id: o.id, name: o.name, inSurvey: o.surveyId != null }));
+  }
+
+  /** Trae ahora de Survey los encuestadores y el estado de los contratos del proyecto vinculado. */
+  async syncSurveyContracts(tenantId: string) {
+    const project = await this.repo.findOne({ where: { tenantId } });
+    if (!project) throw new NotFoundException('La cuenta no tiene proyecto');
+    const orgId = project && this.surveySync ? await this.surveySync.projects.syncedOrgFor(project) : null;
+    if (!orgId) throw new BadRequestException('La organización de este proyecto no sincroniza con Survey');
+    if (project.surveyId == null) throw new BadRequestException('El proyecto no está vinculado a un proyecto de Survey');
+    return this.surveySync!.syncProjectMembers(orgId, project.surveyId);
   }
 
   /** Proyectos de Survey para vincular. Solo si la organización del proyecto sincroniza. */

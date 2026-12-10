@@ -77,9 +77,6 @@ export const ConversationItem = memo(function ConversationItem({
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium text-foreground truncate">{displayName}</p>
           <div className="flex items-center gap-1.5 shrink-0 ml-2">
-            {conv.botStatus === "handed_off" && (
-              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 font-medium">Agente</span>
-            )}
             {normalizeConvStatus(conv.status) === "resolved" && (
               <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-300 font-medium">Resuelta</span>
             )}

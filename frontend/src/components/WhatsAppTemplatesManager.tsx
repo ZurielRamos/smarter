@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Plus, Search, Trash2, Loader2, X, AlertTriangle, CheckCircle2, Clock, Pause, XCircle, ChevronRight, Bold, Italic, Strikethrough, Code, Smile, Megaphone, Wrench, ShieldCheck, FileText, ChevronDown, Globe, HelpCircle, Type, ImageIcon, PlayCircle, Send, ExternalLink, Phone, PhoneCall, Copy, UserPlus, Upload, ClipboardList } from "lucide-react";
+import { Plus, Search, Trash2, Loader2, X, AlertTriangle, CheckCircle2, Clock, Pause, XCircle, ChevronRight, Bold, Italic, Strikethrough, Code, Smile, Megaphone, Wrench, ShieldCheck, FileText, ChevronDown, Globe, HelpCircle, Type, ImageIcon, PlayCircle, Send, ExternalLink, Phone, PhoneCall, Copy, UserPlus, Upload, ClipboardList, Pencil } from "lucide-react";
 import { api } from "@/services/api";
 
 // Botón de plantilla en el estado local del editor. Incluye los campos del
@@ -14,6 +14,8 @@ type TemplateButton = {
   flowName?: string;
   navigate_screen?: string;
   icon?: string;
+  /** Ejemplo de la URL dinámica (se conserva al editar). */
+  example?: string[];
 };
 
 interface TemplateComponent {
@@ -50,6 +52,22 @@ interface Template {
   quality_score?: { score: string };
   rejected_reason?: string;
 }
+
+/** Estados en los que Meta permite editar una plantilla. */
+const EDITABLE_STATUSES = new Set(["APPROVED", "REJECTED", "PAUSED"]);
+/**
+ * ¿Se puede editar desde aquí? Meta solo edita aprobadas, rechazadas o pausadas. Las de autenticación y las de
+ * variables con nombre ({{nombre}}) no las cubre este editor.
+ */
+function templateEditIssue(t: Template): string | null {
+  if (!EDITABLE_STATUSES.has(t.status)) return "Meta solo permite editar plantillas aprobadas, rechazadas o pausadas.";
+  if (t.category === "AUTHENTICATION") return "Las plantillas de autenticación no se editan desde aquí.";
+  const texts = t.components.map((c) => c.text || "").join(" ");
+  if (/\{\{\s*[^}\d\s][^}]*\}\}/.test(texts)) return "La plantilla usa variables con nombre; edítala desde el administrador de WhatsApp.";
+  return null;
+}
+/** Motivo de rechazo real (Meta devuelve «NONE» cuando no hay). */
+const rejectionOf = (t: Template) => (t.rejected_reason && t.rejected_reason !== "NONE" ? t.rejected_reason : null);
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
   APPROVED: { label: "Activa", color: "bg-green-50 dark:bg-green-500/10 text-green-700 dark:text-green-300 border-green-200 dark:border-green-500/25", icon: CheckCircle2 },
@@ -224,20 +242,50 @@ function TemplatePreview({ headerType, headerText, bodyText, footerText, buttons
 }
 
 // === CREATE TEMPLATE STEPPER ===
-function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string; onClose: () => void; onCreated: () => void }) {
+/** Estado del editor a partir de una plantilla existente (para editarla). */
+function editorStateOf(t: Template | undefined) {
+  const header = t?.components.find((c) => c.type === "HEADER");
+  const body = t?.components.find((c) => c.type === "BODY");
+  const footer = t?.components.find((c) => c.type === "FOOTER");
+  const btns = t?.components.find((c) => c.type === "BUTTONS")?.buttons ?? [];
+  const format = String(header?.format || (header?.text ? "TEXT" : "")).toUpperCase();
+  const mediaExample: string = header?.example?.header_handle?.[0] ?? "";
+  return {
+    headerType: !header ? "none" : format === "TEXT" ? "text" : format.toLowerCase(),
+    headerText: format === "TEXT" ? header?.text || "" : "",
+    headerExample: header?.example?.header_text?.[0] ?? "",
+    headerMediaHandle: format !== "TEXT" ? mediaExample : "",
+    headerMediaPreview: format === "IMAGE" ? mediaExample : "",
+    bodyText: body?.text || "",
+    bodyExamples: (body?.example?.body_text?.[0] as string[] | undefined) ?? [],
+    footerText: footer?.text || "",
+    buttons: btns.map((b: any): TemplateButton => {
+      if (b.type === "URL") return { type: "URL", text: b.text || "", url: b.url || "", ...(Array.isArray(b.example) ? { example: b.example } : {}) };
+      if (b.type === "PHONE_NUMBER") return { type: "PHONE_NUMBER", text: b.text || "", phone_number: b.phone_number || "" };
+      if (b.type === "COPY_CODE") return { type: "COPY_CODE", text: Array.isArray(b.example) ? b.example[0] : b.example || "" };
+      if (b.type === "FLOW") return { type: "FLOW", text: b.text || "", flow_id: String(b.flow_id ?? ""), flowName: "", navigate_screen: b.navigate_screen || "", icon: b.icon || "" };
+      return { type: "QUICK_REPLY", text: b.text || "" };
+    }),
+  };
+}
+
+function CreateTemplateModal({ inboxId, onClose, onCreated, editing }: { inboxId: string; onClose: () => void; onCreated: () => void; editing?: Template }) {
+  const initial = useMemo(() => editorStateOf(editing), [editing]);
+  // Meta no permite cambiar el nombre ni el idioma; tampoco la categoría de una plantilla aprobada.
+  const categoryLocked = editing?.status === "APPROVED";
   const [step, setStep] = useState(1);
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState("MARKETING");
-  const [language, setLanguage] = useState("es");
-  const [headerType, setHeaderType] = useState<string>("none");
-  const [headerText, setHeaderText] = useState("");
-  const [bodyText, setBodyText] = useState("");
-  const [footerText, setFooterText] = useState("");
-  const [buttons, setButtons] = useState<TemplateButton[]>([]);
-  const [bodyExamples, setBodyExamples] = useState<string[]>([]);
-  const [headerExample, setHeaderExample] = useState("");
-  const [headerMediaHandle, setHeaderMediaHandle] = useState("");
-  const [headerMediaPreview, setHeaderMediaPreview] = useState("");
+  const [name, setName] = useState(editing?.name ?? "");
+  const [category, setCategory] = useState(editing?.category ?? "MARKETING");
+  const [language, setLanguage] = useState(editing?.language ?? "es");
+  const [headerType, setHeaderType] = useState<string>(initial.headerType);
+  const [headerText, setHeaderText] = useState(initial.headerText);
+  const [bodyText, setBodyText] = useState(initial.bodyText);
+  const [footerText, setFooterText] = useState(initial.footerText);
+  const [buttons, setButtons] = useState<TemplateButton[]>(initial.buttons);
+  const [bodyExamples, setBodyExamples] = useState<string[]>(initial.bodyExamples);
+  const [headerExample, setHeaderExample] = useState(initial.headerExample);
+  const [headerMediaHandle, setHeaderMediaHandle] = useState(initial.headerMediaHandle);
+  const [headerMediaPreview, setHeaderMediaPreview] = useState(initial.headerMediaPreview);
   const [headerMediaUploading, setHeaderMediaUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -281,6 +329,11 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
   const canGoStep3 = bodyText.trim().length > 0;
 
   const handleCreate = async () => {
+    // Al editar, Meta pide el archivo de ejemplo del encabezado otra vez (la URL que devuelve no sirve como ejemplo).
+    if (editing && ["image", "video", "document"].includes(headerType) && (!headerMediaHandle || headerMediaHandle.startsWith("http"))) {
+      setError("Vuelve a subir el archivo del encabezado: Meta lo pide de nuevo al editar la plantilla.");
+      return;
+    }
     setError(""); setSaving(true);
     try {
       const components: any[] = [];
@@ -309,7 +362,7 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
       if (footerText.trim()) components.push({ type: "FOOTER", text: footerText.trim() });
       if (buttons.length > 0) {
         components.push({ type: "BUTTONS", buttons: buttons.map((b) => {
-          if (b.type === "URL") return { type: "URL", text: b.text, url: b.url };
+          if (b.type === "URL") return { type: "URL", text: b.text, url: b.url, ...(b.example?.length && /\{\{\d+\}\}/.test(b.url || "") ? { example: b.example } : {}) };
           if (b.type === "PHONE_NUMBER") return { type: "PHONE_NUMBER", text: b.text, phone_number: b.phone_number };
           if (b.type === "COPY_CODE") return { type: "COPY_CODE", example: b.text };
           if (b.type === "FLOW") {
@@ -326,10 +379,19 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
           return { type: "QUICK_REPLY", text: b.text };
         }) });
       }
-      await api.post("/chats/whatsapp/templates", { inboxId, name: name.trim(), category, language, components });
+      if (editing) {
+        // Edición: reemplaza todo el contenido; la categoría solo si cambió (y la plantilla no está aprobada).
+        await api.put(`/chats/whatsapp/templates/${encodeURIComponent(editing.id)}`, {
+          inboxId,
+          components,
+          ...(!categoryLocked && category !== editing.category ? { category } : {}),
+        });
+      } else {
+        await api.post("/chats/whatsapp/templates", { inboxId, name: name.trim(), category, language, components });
+      }
       onCreated();
     } catch (err: any) {
-      setError(err.response?.data?.message || err.message || "Error al crear la plantilla");
+      setError(err.response?.data?.message || err.message || (editing ? "Error al editar la plantilla" : "Error al crear la plantilla"));
     } finally { setSaving(false); }
   };
 
@@ -343,7 +405,7 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
     <div className="fixed inset-0 z-50 bg-card flex flex-col">
       {/* Header with stepper */}
       <div className="border-b border-border px-6 py-3 flex items-center justify-between shrink-0">
-        <h2 className="text-sm font-semibold text-foreground">Crear plantilla</h2>
+        <h2 className="text-sm font-semibold text-foreground">{editing ? `Editar plantilla · ${editing.name}` : "Crear plantilla"}</h2>
         <div className="flex items-center gap-0">
           {STEPS.map(({ n, label }, idx) => (
             <div key={n} className="flex items-center">
@@ -381,7 +443,7 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
                     ]).map((cat) => {
                       const Icon = cat.icon;
                       return (
-                        <button key={cat.id} onClick={() => setCategory(cat.id)} className={`p-4 rounded-xl border-2 text-left transition-all ${category === cat.id ? "border-brand-500 bg-brand-50/50 ring-1 ring-brand-200" : "border-border hover:border-border"}`}>
+                        <button key={cat.id} disabled={categoryLocked && cat.id !== category} onClick={() => !categoryLocked && setCategory(cat.id)} className={`p-4 rounded-xl border-2 text-left transition-all disabled:opacity-40 disabled:cursor-not-allowed ${category === cat.id ? "border-brand-500 bg-brand-50/50 ring-1 ring-brand-200" : "border-border hover:border-border"}`}>
                           <Icon className={`h-5 w-5 ${cat.color}`} />
                           <p className="text-sm font-semibold text-foreground mt-2">{cat.label}</p>
                           <p className="text-[11px] text-muted-foreground mt-1">{cat.desc}</p>
@@ -390,15 +452,24 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
                     })}
                   </div>
                 </div>
+                {editing && (
+                  <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+                    Meta no permite cambiar el nombre ni el idioma{categoryLocked ? ", ni la categoría de una plantilla aprobada" : ""}.
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-foreground mb-1">Nombre de la plantilla</label>
-                    <input type="text" value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))} placeholder="mi_plantilla" className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                    <input type="text" value={name} disabled={!!editing} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))} placeholder="mi_plantilla" className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-muted disabled:text-muted-foreground" />
                     <p className="text-[11px] text-muted-foreground mt-1">Minúsculas, números y guiones bajos.</p>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-foreground mb-1">Idioma</label>
-                    <CustomSelect value={language} onChange={setLanguage} options={LANGUAGES.map(l => ({ value: l.code, label: l.label }))} placeholder="Selecciona idioma" />
+                    {editing ? (
+                      <input type="text" disabled value={LANGUAGES.find((l) => l.code === language)?.label ?? language} className="w-full px-3 py-2.5 rounded-lg border border-border text-sm bg-muted text-muted-foreground" />
+                    ) : (
+                      <CustomSelect value={language} onChange={setLanguage} options={LANGUAGES.map(l => ({ value: l.code, label: l.label }))} placeholder="Selecciona idioma" />
+                    )}
                   </div>
                 </div>
               </div>
@@ -454,7 +525,7 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
                   )}
                   {["image", "video", "document"].includes(headerType) && (
                     <div className="space-y-2">
-                      <p className="text-[11px] text-muted-foreground">Sube un archivo de ejemplo. Meta lo revisará como parte de la aprobación de la plantilla.</p>
+                      <p className="text-[11px] text-muted-foreground">Sube un archivo de ejemplo. Meta lo revisará como parte de la aprobación de la plantilla.{editing ? " Al editar hay que subirlo de nuevo." : ""}</p>
                       {headerMediaPreview && headerType === "image" ? (
                         <div className="relative w-fit">
                           <img src={headerMediaPreview} alt="Preview" className="h-24 rounded-lg border border-border object-cover" />
@@ -744,8 +815,14 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
                     <div><span className="text-muted-foreground">Botones:</span> <span className="font-medium">{buttons.length}</span></div>
                   </div>
                 </div>
-                <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 rounded-xl p-4">
+                <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 rounded-xl p-4 space-y-1">
                   <p className="text-xs text-amber-800 dark:text-amber-300"><strong>Nota:</strong> La revisión generalmente tarda unos minutos, pero puede tomar hasta 24 horas.</p>
+                  {editing && (
+                    <p className="text-xs text-amber-800 dark:text-amber-300">
+                      Al editar se reemplaza todo el contenido y la plantilla vuelve a revisión con el mismo nombre (las campañas y flujos que la usan siguen funcionando si se aprueba).
+                      {editing.status === "APPROVED" ? " Una plantilla aprobada se puede editar 1 vez cada 24 horas y hasta 10 veces en 30 días." : ""}
+                    </p>
+                  )}
                 </div>
                 {error && <div className="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/25 rounded-xl p-4"><p className="text-xs text-red-700 dark:text-red-300">{error}</p></div>}
               </div>
@@ -771,7 +848,7 @@ function CreateTemplateModal({ inboxId, onClose, onCreated }: { inboxId: string;
           ) : (
             <button onClick={handleCreate} disabled={saving} className="px-5 py-2 rounded-lg bg-green-600 text-white text-sm font-medium hover:bg-green-700 disabled:opacity-50 flex items-center gap-1.5">
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-              Enviar para revisión
+              {editing ? "Guardar y enviar a revisión" : "Enviar para revisión"}
             </button>
           )}
         </div>
@@ -814,7 +891,9 @@ function DeleteTemplateModal({ template, inboxId, onClose, onDeleted }: { templa
 
 
 // === TEMPLATE DETAIL PANEL ===
-function TemplateDetail({ template, onClose }: { template: Template; onClose: () => void }) {
+function TemplateDetail({ template, onClose, onEdit }: { template: Template; onClose: () => void; onEdit: () => void }) {
+  const editIssue = templateEditIssue(template);
+  const rejection = rejectionOf(template);
   const body = template.components.find((c) => c.type === "BODY");
   const header = template.components.find((c) => c.type === "HEADER");
   const footer = template.components.find((c) => c.type === "FOOTER");
@@ -833,13 +912,24 @@ function TemplateDetail({ template, onClose }: { template: Template; onClose: ()
               <span className={`inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded border font-medium ${statusCfg.color}`}><StatusIcon className="h-2.5 w-2.5" /> {statusCfg.label}</span>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-muted"><X className="h-4 w-4 text-muted-foreground" /></button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={onEdit}
+              disabled={!!editIssue}
+              title={editIssue ?? "Editar el contenido de la plantilla"}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-sm text-foreground hover:bg-muted font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Pencil className="h-3.5 w-3.5" /> Editar
+            </button>
+            <button onClick={onClose} className="p-1 rounded hover:bg-muted"><X className="h-4 w-4 text-muted-foreground" /></button>
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto p-5">
-          <TemplatePreview headerType={header?.format?.toLowerCase() || (header?.text ? "text" : "none")} headerText={header?.text || ""} bodyText={body?.text || ""} footerText={footer?.text || ""} buttons={btns?.buttons || []} />
+          <TemplatePreview headerType={header ? header.format?.toLowerCase() || "text" : "none"} headerText={header?.text || ""} bodyText={body?.text || ""} footerText={footer?.text || ""} buttons={btns?.buttons || []} headerMediaPreview={header?.format === "IMAGE" ? header?.example?.header_handle?.[0] : undefined} />
           <div className="mt-4 space-y-2">
             {template.quality_score?.score && <div className="flex justify-between text-xs"><span className="text-muted-foreground">Calidad</span><span className="font-medium">{template.quality_score.score}</span></div>}
-            {template.rejected_reason && <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/25"><p className="text-xs text-red-700 dark:text-red-300"><strong>Rechazo:</strong> {template.rejected_reason}</p></div>}
+            {rejection && <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/25"><p className="text-xs text-red-700 dark:text-red-300"><strong>Rechazo:</strong> {rejection}</p></div>}
+            {editIssue && EDITABLE_STATUSES.has(template.status) && <p className="text-[11px] text-muted-foreground">{editIssue}</p>}
             <div className="flex justify-between text-xs"><span className="text-muted-foreground">ID</span><span className="font-mono text-foreground">{template.id}</span></div>
           </div>
         </div>
@@ -859,7 +949,7 @@ export function WhatsAppTemplatesManager({ inboxId }: { inboxId: string }) {
   const [showCreate, setShowCreate] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Template | null>(null);
   const [detailTarget, setDetailTarget] = useState<Template | null>(null);
-
+  const [editTarget, setEditTarget] = useState<Template | null>(null);
   const fetchTemplates = () => {
     setLoading(true);
     api.get<Template[]>("/chats/whatsapp/templates", { params: { inboxId } })
@@ -935,7 +1025,14 @@ export function WhatsAppTemplatesManager({ inboxId }: { inboxId: string }) {
                     <td className="px-3 py-3 text-xs text-muted-foreground">{tpl.language}</td>
                     <td className="px-3 py-3"><span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border font-medium ${statusCfg.color}`}><StatusIcon className="h-2.5 w-2.5" /> {statusCfg.label}</span></td>
                     <td className="px-3 py-3"><span className={`text-xs font-medium ${qColor}`}>{qs ? "●" : "—"}</span></td>
-                    <td className="px-3 py-3"><button onClick={(e) => { e.stopPropagation(); setDeleteTarget(tpl); }} className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-500/10 text-muted-foreground hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button></td>
+                    <td className="px-3 py-3">
+                      <div className="flex items-center gap-0.5">
+                        {!templateEditIssue(tpl) && (
+                          <button onClick={(e) => { e.stopPropagation(); setEditTarget(tpl); }} title="Editar" aria-label={`Editar ${tpl.name}`} className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"><Pencil className="h-3.5 w-3.5" /></button>
+                        )}
+                        <button onClick={(e) => { e.stopPropagation(); setDeleteTarget(tpl); }} aria-label={`Eliminar ${tpl.name}`} className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-500/10 text-muted-foreground hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -952,7 +1049,8 @@ export function WhatsAppTemplatesManager({ inboxId }: { inboxId: string }) {
       {/* Modals */}
       {showCreate && <CreateTemplateModal inboxId={inboxId} onClose={() => setShowCreate(false)} onCreated={() => { setShowCreate(false); fetchTemplates(); }} />}
       {deleteTarget && <DeleteTemplateModal template={deleteTarget} inboxId={inboxId} onClose={() => setDeleteTarget(null)} onDeleted={() => { setDeleteTarget(null); fetchTemplates(); }} />}
-      {detailTarget && <TemplateDetail template={detailTarget} onClose={() => setDetailTarget(null)} />}
+      {editTarget && <CreateTemplateModal key={editTarget.id} inboxId={inboxId} editing={editTarget} onClose={() => setEditTarget(null)} onCreated={() => { setEditTarget(null); fetchTemplates(); }} />}
+      {detailTarget && <TemplateDetail template={detailTarget} onClose={() => setDetailTarget(null)} onEdit={() => { setEditTarget(detailTarget); setDetailTarget(null); }} />}
     </div>
   );
 }

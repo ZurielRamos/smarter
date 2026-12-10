@@ -8707,8 +8707,9 @@ export class ChatsService {
     templateData: { components: any[]; category?: string },
   ): Promise<any> {
     const inbox = await this.findInboxById(inboxId);
-    if (!inbox.accessToken) throw new Error('Inbox not configured');
-
+    if (!inbox.accessToken) throw new BadRequestException('El canal no está configurado para WhatsApp');
+    if (!/^\d+$/.test(String(templateId))) throw new BadRequestException('Id de plantilla no válido');
+    if (!Array.isArray(templateData?.components) || !templateData.components.length) throw new BadRequestException('La plantilla necesita su contenido');
     const res = await fetch(`https://graph.facebook.com/v21.0/${templateId}`, {
       method: 'POST',
       headers: {
@@ -8718,11 +8719,11 @@ export class ChatsService {
       body: JSON.stringify(templateData),
     });
     const data = await res.json();
+    // El mensaje de Meta al usuario (límite de ediciones, contenido rechazado…) es el que sirve para corregir.
     if (data.error)
-      throw new Error(data.error.message || 'Failed to update template');
+      throw new BadRequestException(data.error.error_user_msg || data.error.message || 'Meta no aceptó la edición de la plantilla');
     return data;
   }
-
   async deleteWhatsAppTemplate(
     inboxId: string,
     templateName: string,

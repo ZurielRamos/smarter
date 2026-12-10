@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
@@ -338,6 +338,38 @@ export class SurveySyncService {
     }
   }
 
+  /**
+   * Resincroniza a demanda los encuestadores y vinculaciones (estado de los contratos) de un proyecto de Survey,
+   * sin cursor: trae todas las del proyecto y las aplica igual que la sincronización periódica. Espera hasta 20 s
+   * si hay una lectura en curso de la organización.
+   */
+  async syncProjectMembers(orgId: string, surveyProjectId: number): Promise<{ users: number; memberships: number; skipped: number }> {
+    if (!(await this.isSyncedTenant(orgId))) throw new BadRequestException('La organización del proyecto no sincroniza con Survey');
+    const qr = this.ds.createQueryRunner();
+    await qr.connect();
+    try {
+      let locked = false;
+      for (let i = 0; i < 20 && !locked; i++) {
+        [{ ok: locked }] = await qr.query('SELECT pg_try_advisory_lock($1, hashtext($2)) AS ok', [PULL_LOCK_KEY, orgId]);
+        if (!locked) await new Promise((r) => setTimeout(r, 1000));
+      }
+      if (!locked) throw new ServiceUnavailableException('Hay una sincronización con Survey en curso. Intenta de nuevo en un minuto.');
+      try {
+        const res = await this.post('/smarter_sync/project_members', { proyecto_id: surveyProjectId });
+        if (res.status !== 200 || res.body?.ok !== true || !Array.isArray(res.body.users) || !Array.isArray(res.body.memberships)) {
+          throw new ServiceUnavailableException(`Survey respondió ${res.status}${res.body?.message ? `: ${res.body.message}` : ''}`);
+        }
+        // Primero los encuestadores (las vinculaciones los necesitan ligados a su persona central).
+        await this.contacts.applyBatch(orgId, res.body.users);
+        const m = await this.memberships.applyBatch(orgId, res.body.memberships);
+        return { users: res.body.users.length, memberships: m.upserted, skipped: m.skipped };
+      } finally {
+        await qr.query('SELECT pg_advisory_unlock($1, hashtext($2))', [PULL_LOCK_KEY, orgId]).catch(() => undefined);
+      }
+    } finally {
+      await qr.release();
+    }
+  }
   /**
    * Primera página de clientes, encuestadores, proyectos y vinculaciones, más los segmentos de los
    * proyectos vinculados, en una sola llamada a Survey. Si falla, cada entidad se lee por separado.
