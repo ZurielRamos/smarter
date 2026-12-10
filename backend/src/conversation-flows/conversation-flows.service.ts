@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
 import {
   ConversationFlow,
@@ -335,6 +336,36 @@ export class ConversationFlowsService {
       triggers: { ...EMPTY_TRIGGERS, items: [] },
     });
     return maskFlow(await this.flowRepo.save(flow));
+  }
+
+  /**
+   * Copia un flujo del tenant: mismos nodos, conexiones y disparadores, siempre en borrador (no se activa) y
+   * con el contador de inicios en cero. Copia lo guardado tal cual (no la versión enmascarada de la API), así
+   * conserva los valores sensibles de las peticiones. Si el flujo se llamaba a sí mismo, la copia se llama a sí misma.
+   */
+  async duplicate(id: string, tenantId: string): Promise<ConversationFlow> {
+    const src = await this.loadOwned(id, tenantId);
+    const taken = new Set(
+      (await this.flowRepo.find({ where: { tenantId }, select: { name: true } })).map((f) => f.name),
+    );
+    const base = src.name.replace(/ \(copia( \d+)?\)$/, '').slice(0, 235);
+    let name = `${base} (copia)`;
+    for (let n = 2; taken.has(name); n++) name = `${base} (copia ${n})`;
+    const newId = randomUUID();
+    const reroute = <T>(value: T): T =>
+      JSON.parse(JSON.stringify(value).split(src.id).join(newId)) as T;
+    const copy = this.flowRepo.create({
+      id: newId,
+      tenantId,
+      name,
+      description: src.description,
+      status: 'draft',
+      runCount: 0,
+      nodes: reroute(src.nodes),
+      edges: reroute(src.edges),
+      triggers: reroute(src.triggers),
+    });
+    return maskFlow(await this.flowRepo.save(copy));
   }
 
   async update(

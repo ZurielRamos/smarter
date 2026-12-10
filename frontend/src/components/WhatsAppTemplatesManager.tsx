@@ -16,6 +16,8 @@ type TemplateButton = {
   icon?: string;
   /** Ejemplo de la URL dinámica (se conserva al editar). */
   example?: string[];
+  /** Valores de muestra por variable de la URL (solo UI). */
+  urlExamples?: string[];
 };
 
 interface TemplateComponent {
@@ -362,7 +364,16 @@ function CreateTemplateModal({ inboxId, onClose, onCreated, editing }: { inboxId
       if (footerText.trim()) components.push({ type: "FOOTER", text: footerText.trim() });
       if (buttons.length > 0) {
         components.push({ type: "BUTTONS", buttons: buttons.map((b) => {
-          if (b.type === "URL") return { type: "URL", text: b.text, url: b.url, ...(b.example?.length && /\{\{\d+\}\}/.test(b.url || "") ? { example: b.example } : {}) };
+          if (b.type === "URL") {
+            const urlVars = (b.url || "").match(/\{\{\d+\}\}/g) || [];
+            if (!urlVars.length) return { type: "URL", text: b.text, url: b.url };
+            // Meta espera un único ejemplo: la URL completa con valores de muestra.
+            const sampled = b.urlExamples?.some((v) => v?.trim())
+              ? (b.url || "").replace(/\{\{(\d+)\}\}/g, (_, n) => b.urlExamples?.[parseInt(n) - 1]?.trim() || `ejemplo_${n}`)
+              : "";
+            const example = sampled ? [sampled] : b.example?.length ? b.example : [(b.url || "").replace(/\{\{(\d+)\}\}/g, (_, n) => `ejemplo_${n}`)];
+            return { type: "URL", text: b.text, url: b.url, example };
+          }
           if (b.type === "PHONE_NUMBER") return { type: "PHONE_NUMBER", text: b.text, phone_number: b.phone_number };
           if (b.type === "COPY_CODE") return { type: "COPY_CODE", example: b.text };
           if (b.type === "FLOW") {
@@ -664,6 +675,26 @@ function CreateTemplateModal({ inboxId, onClose, onCreated, editing }: { inboxId
                                   <label className="text-[10px] text-muted-foreground mb-0.5 block">URL del sitio web</label>
                                   <input type="text" value={btn.url || ""} onChange={(e) => handleUpdateButton(i, "url", e.target.value)} placeholder="https://www.ejemplo.com/{{1}}" className="w-full px-2.5 py-1.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
                                 </div>
+                                {(() => {
+                                  const urlVars = Array.from(new Set(((btn.url || "").match(/\{\{\d+\}\}/g) || [])));
+                                  if (!urlVars.length) return null;
+                                  const metaOk = urlVars.length === 1 && /\{\{1\}\}$/.test(btn.url || "");
+                                  return (
+                                    <div className="rounded-lg border border-blue-200 dark:border-blue-500/30 bg-blue-50 dark:bg-blue-500/10 p-2 space-y-1.5">
+                                      <p className="text-[10px] text-blue-600 dark:text-blue-400">Meta requiere un ejemplo para cada variable de la URL.</p>
+                                      {urlVars.map((v) => {
+                                        const idx = parseInt(v.replace(/\D/g, "")) - 1;
+                                        return (
+                                          <div key={v} className="flex items-center gap-2">
+                                            <span className="text-[11px] text-muted-foreground font-mono shrink-0">{v}</span>
+                                            <input type="text" value={btn.urlExamples?.[idx] || ""} onChange={(e) => { const u = [...(btn.urlExamples || [])]; u[idx] = e.target.value; const nb = [...buttons]; nb[i] = { ...nb[i], urlExamples: u }; setButtons(nb); }} placeholder={`Ejemplo para ${v}`} className="flex-1 px-2.5 py-1.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                                          </div>
+                                        );
+                                      })}
+                                      {!metaOk && <p className="text-[10px] text-amber-600 dark:text-amber-400">Meta solo admite una variable {"{{1}}"} y debe ir al final de la URL.</p>}
+                                    </div>
+                                  );
+                                })()}
                               </div>
                               <button onClick={() => handleRemoveButton(i)} className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-500/10 text-muted-foreground hover:text-red-500 mt-4"><X className="h-4 w-4" /></button>
                             </div>

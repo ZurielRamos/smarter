@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { Outlet, useNavigate, useParams } from "react-router-dom";
-import { Loader2, Plus, Search, Workflow, X, Zap } from "lucide-react";
+import { Copy, Loader2, Plus, Search, Workflow, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/utils";
@@ -18,7 +18,28 @@ export function Flujos() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
-
+  // Menú contextual (clic derecho) de un flujo de la lista.
+  const [menu, setMenu] = useState<{ x: number; y: number; flow: ConversationFlowSummary } | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: Event) => {
+      if (e.type === "mousedown" && menuRef.current?.contains(e.target as Node)) return;
+      setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenu(null);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
   useEffect(() => {
     if (!tenantId) return;
     setLoading(true);
@@ -52,6 +73,25 @@ export function Flujos() {
     navigate(`/${slug}/comunicaciones/flujos/${data.id}`);
   };
 
+  const openMenu = (e: MouseEvent, flow: ConversationFlowSummary) => {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY, flow });
+  };
+  const handleDuplicate = async (flow: ConversationFlowSummary) => {
+    if (!tenantId || duplicating) return;
+    setMenu(null);
+    setDuplicating(true);
+    try {
+      const { data } = await flowsApi.post<ConversationFlowSummary>(`/conversation-flows/${flow.id}/duplicate`, null, { params: { tenantId } });
+      upsertFlow(data);
+      toast.success("Flujo duplicado como borrador");
+      navigate(`/${slug}/comunicaciones/flujos/${data.id}`);
+    } catch {
+      toast.error("No se pudo duplicar el flujo");
+    } finally {
+      setDuplicating(false);
+    }
+  };
   const q = search.toLowerCase();
   const filtered = flows.filter(
     (f) => f.name.toLowerCase().includes(q) || (f.description || "").toLowerCase().includes(q),
@@ -110,6 +150,7 @@ export function Flujos() {
                     key={f.id}
                     type="button"
                     onClick={() => navigate(`/${slug}/comunicaciones/flujos/${f.id}`)}
+                    onContextMenu={(e) => openMenu(e, f)}
                     className={cn(
                       "w-full text-left p-3 rounded-lg transition-colors",
                       flowId === f.id
@@ -143,7 +184,23 @@ export function Flujos() {
       </div>
 
       <Outlet context={outletContext} />
-
+      {menu && (
+        <div
+          ref={menuRef}
+          role="menu"
+          className="fixed z-[100] w-48 bg-popover text-popover-foreground rounded-lg shadow-lg border border-border py-1 animate-in fade-in zoom-in-95 duration-100"
+          style={{ top: Math.min(menu.y, window.innerHeight - 56), left: Math.min(menu.x, window.innerWidth - 200) }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => handleDuplicate(menu.flow)}
+            className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+          >
+            <Copy className="h-4 w-4 text-muted-foreground" /> Duplicar
+          </button>
+        </div>
+      )}
       <CreateFlowModal open={showCreate} onClose={() => setShowCreate(false)} onCreate={handleCreate} />
     </>
   );

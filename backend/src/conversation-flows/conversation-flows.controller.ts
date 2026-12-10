@@ -105,6 +105,15 @@ export class ConversationFlowsController {
     return this.flows.uploadHeaderMedia(tenantId, file);
   }
 
+  /** Duplica un flujo sin activarlo (queda en borrador). */
+  @Post(':id/duplicate')
+  duplicate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('tenantId') tenantId: string,
+  ) {
+    return this.flows.duplicate(id, tenantId);
+  }
+
   @Put(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
