@@ -61,6 +61,7 @@ import {
   type FlowTriggers,
   type InboxOption,
   type LabelOption,
+  type MemberOption,
 } from "./types";
 
 type RFNode = Node<FlowNodeData>;
@@ -232,6 +233,7 @@ function FlujoEditorInner() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [labels, setLabels] = useState<LabelOption[]>([]);
   const [inboxes, setInboxes] = useState<InboxOption[]>([]);
+  const [members, setMembers] = useState<MemberOption[]>([]);
   const [linkTracking, setLinkTracking] = useState<boolean | null>(null);
   const [showTriggers, setShowTriggers] = useState(false);
   // Seguimiento en vivo de un contacto: el panel publica el recorrido y el canvas lo dibuja.
@@ -303,6 +305,10 @@ function FlujoEditorInner() {
     flowsApi
       .get<InboxOption[]>("/chats/inboxes", { params: { tenantId } })
       .then(({ data }) => setInboxes(data))
+      .catch(() => {});
+    flowsApi
+      .get<{ userId: string; status: string; user: { name: string } }[]>(`/tenants/${tenantId}/members`)
+      .then(({ data }) => setMembers(data.filter((m) => m.status === "active").map((m) => ({ id: m.userId, name: m.user?.name || "Agente" }))))
       .catch(() => {});
   }, [tenantId]);
 
@@ -664,7 +670,7 @@ function FlujoEditorInner() {
   const status = flow.status;
 
   return (
-    <FlowEditorContext.Provider value={{ flows, labels, inboxes, currentFlowId: flow.id }}>
+    <FlowEditorContext.Provider value={{ flows, labels, inboxes, members, currentFlowId: flow.id }}>
      <FlowVariablesContext.Provider value={variableOptions}>
       <div className={cn("flex flex-col bg-background", fullscreen ? "fixed inset-0 z-40" : "flex-1 min-w-0")}>
         {/* Header */}

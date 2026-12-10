@@ -97,6 +97,8 @@ export interface FlowEffects {
   resolve: boolean;
   addLabelIds: string[];
   removeLabelIds: string[];
+  /** «Asignar agente»: a quién se asigna el contacto y qué flujo lo hizo (si hay varias, gana la última). */
+  assignAgent?: { agentId: string; flowId: string; flowName: string };
 
   /** Plantillas de WhatsApp por enviar («Enviar plantilla»), en orden. Las envía ChatsService. */
   templateSends: FlowTemplateSend[];
@@ -1052,6 +1054,10 @@ export class ConversationFlowEngine {
               case 'remove_label':
                 if (action.labelId)
                   result.effects.removeLabelIds.push(action.labelId);
+                break;
+              case 'assign_agent':
+                if (action.agentId && context.hasContact)
+                  result.effects.assignAgent = { agentId: action.agentId, flowId: flow.id, flowName: flow.name };
                 break;
               case 'update_contact': {
                 if (!action.field) break;

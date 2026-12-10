@@ -235,6 +235,8 @@ export type FlowActionType =
   | "update_contact"
   | "handoff"
   | "resolve"
+  // Asigna el contacto a un agente de la cuenta
+  | "assign_agent"
   // Plantilla de WhatsApp
   | "send_template"
   // Cuentas de reclutamiento: validación telefónica de la encuesta ({{validacion_id}})
@@ -326,6 +328,8 @@ export interface FlowAction {
   variable?: string;
   value?: string;
   labelId?: string;
+  /** assign_agent: id del agente */
+  agentId?: string;
   /** update_contact: clave del campo del CRM; el valor va en `value` */
   field?: string;
   /** update_contact: con true no reemplaza el dato si el campo ya tiene valor (por defecto lo reemplaza) */
@@ -508,6 +512,10 @@ export interface InboxOption {
   channel: string;
 }
 
+export interface MemberOption {
+  id: string;
+  name: string;
+}
 export interface LabelOption {
   id: string;
   label: string;
@@ -562,6 +570,7 @@ export const ACTION_LABELS: Record<FlowActionType, string> = {
   update_contact: "Actualizar contacto",
   handoff: "Transferir a un agente",
   resolve: "Marcar como resuelta",
+  assign_agent: "Asignar agente",
   send_template: "Enviar plantilla",
   validation_result: "Resultado de la validación",
   validation_answer: "Guardar respuesta de validación",

@@ -156,6 +156,7 @@ const ACTION_TYPES = new Set<FlowAction['type']>([
   'update_contact',
   'handoff',
   'resolve',
+  'assign_agent',
   'send_template',
   'validation_result',
   'validation_answer',
@@ -702,6 +703,11 @@ export class ConversationFlowsService {
                 value: String(a.value ?? '').slice(0, 1000),
                 ...(a.keepExisting === true ? { keepExisting: true } : {}),
               });
+              continue;
+            }
+            if (a.type === 'assign_agent') {
+              const agentId = String(a.agentId ?? '');
+              actions.push({ type: 'assign_agent', agentId: /^[0-9a-f-]{36}$/i.test(agentId) ? agentId : '' });
               continue;
             }
             if (a.type === 'send_template') {

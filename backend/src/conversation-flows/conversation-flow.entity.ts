@@ -306,6 +306,7 @@ export type FlowActionType =
   | 'update_contact'
   | 'handoff'
   | 'resolve'
+  | 'assign_agent'
   | 'send_template'
   // Cuentas de reclutamiento: validación telefónica de la encuesta (la del flujo, {{validacion_id}}).
   | 'validation_result'
@@ -327,6 +328,8 @@ export interface FlowAction {
   value?: string;
   /** add_label / remove_label: id de la etiqueta */
   labelId?: string;
+  /** assign_agent: id del usuario (agente) de la cuenta al que se asigna el contacto */
+  agentId?: string;
   /** update_contact: clave del campo del CRM (el valor va en `value`, admite {{variables}}) */
   field?: string;
   /** update_contact: con true no reemplaza el dato si el campo ya tiene valor (por defecto lo reemplaza) */

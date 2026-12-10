@@ -162,7 +162,7 @@ export class RecordsService {
       }
       // Log activity for assignment changes
       if (data.assignedTo !== undefined && before && before.assignedTo !== data.assignedTo) {
-        this.logActivity({ tenantId: updated.tenantId, recordId: id, type: 'assigned', description: data.assignedTo ? 'Agente asignado' : 'Asignación removida', metadata: { assignedTo: data.assignedTo }, actorId: actor?.actorId, actorName: actor?.actorName }).catch(() => {});
+        this.logActivity({ tenantId: updated.tenantId, recordId: id, type: 'assigned', description: data.assignedTo ? 'Agente asignado' : 'Asignación removida', metadata: { assignedTo: data.assignedTo, previousAssignedTo: before.assignedTo ?? null, source: 'manual' }, actorId: actor?.actorId, actorName: actor?.actorName }).catch(() => {});
         // Notify the newly assigned agent
         if (data.assignedTo) {
           const contactName = updated.firstName || updated.lastName ? `${updated.firstName || ''} ${updated.lastName || ''}`.trim() : (updated.phone || 'Contacto');

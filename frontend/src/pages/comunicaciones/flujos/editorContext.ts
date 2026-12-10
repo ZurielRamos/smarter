@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { ConversationFlowSummary, InboxOption, LabelOption } from "./types";
+import type { ConversationFlowSummary, InboxOption, LabelOption, MemberOption } from "./types";
 import type { VariableOption } from "./variables";
 
 /**
@@ -13,9 +13,11 @@ export interface FlowEditorContextValue {
   flows: ConversationFlowSummary[];
   labels: LabelOption[];
   inboxes: InboxOption[];
+  /** Agentes (miembros activos) de la cuenta, para «Asignar agente». */
+  members: MemberOption[];
   currentFlowId: string;
 }
-export const FlowEditorContext = createContext<FlowEditorContextValue>({ flows: [], labels: [], inboxes: [], currentFlowId: "" });
+export const FlowEditorContext = createContext<FlowEditorContextValue>({ flows: [], labels: [], inboxes: [], members: [], currentFlowId: "" });
 
 /** Canales donde se ejecutan los flujos (mismo criterio que el backend). */
 export const FLOW_CHANNELS = new Set(["whatsapp", "messenger", "instagram", "chat", "evolution"]);

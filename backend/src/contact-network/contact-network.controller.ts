@@ -112,6 +112,14 @@ export class ContactNetworkController {
     return out;
   }
 
+  /** Línea de tiempo del contacto: cambios de estado en sus proyectos con el agente de ese momento, y asignaciones (flujo, regla o manual). */
+  @Get('records/:recordId/timeline')
+  async timeline(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Param('recordId', ParseUUIDPipe) recordId: string, @Req() req: any) {
+    this.requireAdmin(tenantId, req);
+    const out = await this.network.memberTimeline(tenantId, recordId);
+    if (!out) throw new NotFoundException('Contacto no encontrado');
+    return out;
+  }
   /** Reporte de la organización: personas de la base central y sus proyectos. */
   @Get('people')
   async people(

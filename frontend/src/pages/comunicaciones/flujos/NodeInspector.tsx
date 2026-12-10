@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { VariableInsertContext, type VariableInsertContextValue, type VariableInsertTarget } from "./editorContext";
+import { FlowEditorContext, VariableInsertContext, type VariableInsertContextValue, type VariableInsertTarget } from "./editorContext";
 import { ExternalLink, FileText, Loader2, Maximize2, Minimize2, Phone, Plus, Trash2, Upload, X } from "lucide-react";
 import { useParams } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
@@ -929,6 +929,7 @@ function ActionFields({
   variableListId: string;
   options: VariableOption[];
 }) {
+  const { members } = useContext(FlowEditorContext);
   const actions = data.actions || [];
   const crmFields = options.filter(
     (o) => (o.writable || o.actionWritable) && (o.group === "crm" || o.group === "custom"),
@@ -1054,6 +1055,22 @@ function ActionFields({
             />
           )}
 
+          {a.type === "assign_agent" && (
+            <>
+              <FlowSelect
+                compact
+                aria-label="Agente"
+                value={a.agentId || ""}
+                onChange={(v) => update(i, { agentId: v })}
+                placeholder={members.length ? "Selecciona un agente…" : "La cuenta no tiene agentes"}
+                searchable={members.length > 8}
+                options={members.map((m) => ({ value: m.id, label: m.name }))}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Asigna el contacto de la conversación a este agente y le avisa. El flujo sigue después de esta acción.
+              </p>
+            </>
+          )}
           {(a.type === "handoff" || a.type === "resolve") && (
             <p className="text-[11px] text-muted-foreground">
               {a.type === "handoff"

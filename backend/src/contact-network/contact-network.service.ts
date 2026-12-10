@@ -338,6 +338,64 @@ export class ContactNetworkService implements OnModuleInit {
          AFTER INSERT OR DELETE OR UPDATE OF status, master_record_id, survey_project_name, project_tenant_id, project_record_id, contract_type, contract_accepted_at
          ON project_members FOR EACH ROW EXECUTE FUNCTION smarter_member_contract_refresh()`,
     );
+    await this.installStatusHistory();
+  }
+
+  /**
+   * Historial de estados de las membresías: un trigger escribe una fila en cada cambio de `status`, venga de la
+   * sincronización con Survey, de una invitación o de lo que sea. El origen sale de `smarter.change_source`
+   * (lo fija el código dentro de su transacción) o se deduce de la fila. Las membresías que ya existían se
+   * siembran una vez con su estado actual (fecha aproximada).
+   */
+  async installStatusHistory() {
+    await this.ds.query(`
+      CREATE OR REPLACE FUNCTION smarter_member_status_history() RETURNS trigger AS $fn$
+      DECLARE
+        src text;
+        agent uuid;
+        last_agent uuid;
+        happened timestamptz;
+      BEGIN
+        IF TG_OP = 'UPDATE' AND NEW.status IS NOT DISTINCT FROM OLD.status THEN RETURN NULL; END IF;
+        src := coalesce(nullif(current_setting('smarter.change_source', true), ''),
+          CASE WHEN NEW.survey_membership_id IS NOT NULL THEN 'survey_sync'
+               WHEN NEW.status = 'registered' THEN 'survey_link'
+               WHEN NEW.status = 'invited' THEN 'invitation'
+               ELSE 'unknown' END);
+        IF NEW.project_record_id IS NOT NULL THEN
+          SELECT assigned_to INTO agent FROM clients WHERE id = NEW.project_record_id;
+          SELECT m.sender_id INTO last_agent
+            FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           WHERE c.record_id = NEW.project_record_id AND m.direction = 'outbound' AND m.sender_id IS NOT NULL
+           ORDER BY m.created_at DESC LIMIT 1;
+        END IF;
+        happened := CASE WHEN NEW.status = 'contract_signed' AND NEW.contract_accepted_at IS NOT NULL THEN NEW.contract_accepted_at ELSE now() END;
+        INSERT INTO project_member_status_history
+          (member_id, organization_tenant_id, master_record_id, project_tenant_id, project_record_id, survey_project_id,
+           from_status, to_status, contract_type, event_at, source, assigned_to, last_agent_id)
+        VALUES
+          (NEW.id, NEW.organization_tenant_id, NEW.master_record_id, NEW.project_tenant_id, NEW.project_record_id, NEW.survey_project_id,
+           CASE WHEN TG_OP = 'UPDATE' THEN OLD.status ELSE NULL END, NEW.status, NEW.contract_type, happened, src, agent, last_agent);
+        RETURN NULL;
+      END
+      $fn$ LANGUAGE plpgsql;
+    `);
+    await this.ds.query(`DROP TRIGGER IF EXISTS trg_project_members_status_history ON project_members`);
+    await this.ds.query(
+      `CREATE TRIGGER trg_project_members_status_history AFTER INSERT OR UPDATE OF status ON project_members
+         FOR EACH ROW EXECUTE FUNCTION smarter_member_status_history()`,
+    );
+    // Semilla: una fila por membresía sin historial, con su estado de hoy (aproximado).
+    await this.ds.query(`
+      INSERT INTO project_member_status_history
+        (member_id, organization_tenant_id, master_record_id, project_tenant_id, project_record_id, survey_project_id,
+         from_status, to_status, contract_type, event_at, source, assigned_to)
+      SELECT m.id, m.organization_tenant_id, m.master_record_id, m.project_tenant_id, m.project_record_id, m.survey_project_id,
+             NULL, m.status, m.contract_type,
+             CASE WHEN m.status = 'contract_signed' AND m.contract_accepted_at IS NOT NULL THEN m.contract_accepted_at ELSE m.updated_at END,
+             'seed', (SELECT c.assigned_to FROM clients c WHERE c.id = m.project_record_id)
+        FROM project_members m
+       WHERE NOT EXISTS (SELECT 1 FROM project_member_status_history h WHERE h.member_id = m.id)`);
   }
 
   // ───────────────────────────── Cola ─────────────────────────────
@@ -1017,6 +1075,87 @@ export class ContactNetworkService implements OnModuleInit {
         : null,
       memberships,
       organizationLinked: true,
+    };
+  }
+
+  /**
+   * Línea de tiempo de una persona en sus proyectos: cada cambio de estado (cuándo ocurrió y cuándo se registró,
+   * de dónde vino) con el agente que tenía asignado el contacto en ese momento, y las asignaciones de agente
+   * (con el flujo o regla que las hizo). `agentAtEvent` se calcula con el registro de asignaciones a la fecha
+   * del hecho (p. ej. la firma del contrato); si no hay registro, queda el agente que tenía al registrarse el cambio.
+   */
+  async memberTimeline(viewerTenantId: string, recordId: string) {
+    const rec = await this.record(this.ds.manager, recordId);
+    if (!rec || rec.tenant_id !== viewerTenantId) return null;
+    const isOrg = await this.isOrganization(viewerTenantId);
+    const masterId = isOrg ? rec.id : rec.master_record_id;
+    if (!masterId) return { events: [], assignments: [] };
+    const scope = isOrg ? '' : 'AND h.project_tenant_id = $2';
+    const params = isOrg ? [masterId] : [masterId, viewerTenantId];
+    const rows: any[] = await this.ds.query(
+      `SELECT h.id, h.member_id AS "memberId", COALESCE(t.name, m.survey_project_name, 'Proyecto de Survey') AS "projectName",
+              h.project_tenant_id AS "projectTenantId", h.project_record_id AS "projectRecordId",
+              h.from_status AS "fromStatus", h.to_status AS "toStatus", h.contract_type AS "contractType",
+              h.event_at AS "eventAt", h.changed_at AS "changedAt", h.source,
+              h.assigned_to AS "assignedAtChange", h.last_agent_id AS "lastAgentId",
+              la.found AS "logFound", la.agent AS "agentFromLog"
+         FROM project_member_status_history h
+         LEFT JOIN project_members m ON m.id = h.member_id
+         LEFT JOIN tenants t ON t.id = h.project_tenant_id
+         LEFT JOIN LATERAL (
+           SELECT true AS found, NULLIF(a.metadata ->> 'assignedTo', '')::uuid AS agent
+             FROM activities a
+            WHERE a.record_id = h.project_record_id AND a.type = 'assigned' AND a.metadata ? 'assignedTo' AND a.created_at <= h.event_at
+            ORDER BY a.created_at DESC LIMIT 1) la ON true
+        WHERE h.master_record_id = $1 ${scope}
+        ORDER BY h.event_at DESC, h.changed_at DESC`,
+      params,
+    );
+    const projectRecordIds = [...new Set(rows.map((r) => r.projectRecordId).filter(Boolean))] as string[];
+    const assignments: any[] = projectRecordIds.length
+      ? await this.ds.query(
+          `SELECT a.id, a.record_id AS "projectRecordId", a.created_at AS "at", a.actor_id AS "actorId", a.actor_name AS "actorName",
+                  NULLIF(a.metadata ->> 'assignedTo', '')::uuid AS "assignedTo", NULLIF(a.metadata ->> 'previousAssignedTo', '')::uuid AS "previousAssignedTo",
+                  COALESCE(a.metadata ->> 'source', 'manual') AS source, a.metadata ->> 'sourceName' AS "sourceName", a.metadata ->> 'sourceId' AS "sourceId"
+             FROM activities a WHERE a.record_id = ANY($1::uuid[]) AND a.type = 'assigned' ORDER BY a.created_at DESC LIMIT 200`,
+          [projectRecordIds],
+        )
+      : [];
+    const ids = new Set<string>();
+    for (const r of rows) [r.assignedAtChange, r.lastAgentId, r.agentFromLog].forEach((x) => x && ids.add(x));
+    for (const a of assignments) [a.assignedTo, a.previousAssignedTo].forEach((x) => x && ids.add(x));
+    const users: { id: string; name: string }[] = ids.size ? await this.ds.query(`SELECT id, name FROM users WHERE id = ANY($1::uuid[])`, [[...ids]]) : [];
+    const who = (id: string | null) => (id ? { id, name: users.find((u) => u.id === id)?.name ?? null } : null);
+    return {
+      events: rows.map((r) => ({
+        id: r.id,
+        memberId: r.memberId,
+        projectName: r.projectName,
+        projectTenantId: r.projectTenantId,
+        fromStatus: r.fromStatus,
+        toStatus: r.toStatus,
+        contractType: r.contractType,
+        eventAt: r.eventAt,
+        changedAt: r.changedAt,
+        // survey_sync | survey_link | invitation | manual | seed (estado previo a este registro, fecha aproximada) | unknown
+        source: r.source,
+        // Los estados del proyecto los cambian la sincronización con Survey o las invitaciones, no los flujos.
+        viaFlow: false,
+        agentAtChange: who(r.assignedAtChange),
+        lastAgent: who(r.lastAgentId),
+        agentAtEvent: r.logFound ? { ...who(r.agentFromLog), basis: 'assignment_log' } : { ...who(r.assignedAtChange), basis: 'snapshot' },
+      })),
+      assignments: assignments.map((a) => ({
+        id: a.id,
+        at: a.at,
+        to: who(a.assignedTo),
+        from: who(a.previousAssignedTo),
+        source: a.source,
+        viaFlow: a.source === 'flow',
+        sourceName: a.sourceName,
+        flowId: a.source === 'flow' ? a.sourceId : null,
+        by: a.actorName,
+      })),
     };
   }
 

@@ -90,6 +90,8 @@ export class SurveyMembershipSync {
     const values = `(VALUES ${tuples.join(', ')}) AS v(master, sp, name, mid, ctype, accepted, status, tenant)`;
     const match = `m.organization_tenant_id = $1 AND m.master_record_id = v.master AND (m.survey_project_id = v.sp OR (v.tenant IS NOT NULL AND m.project_tenant_id = v.tenant))`;
     await this.ds.transaction(async (em) => {
+      // El historial de estados (trigger) anota que este cambio vino de Survey.
+      await em.query(`SELECT set_config('smarter.change_source', 'survey_sync', true)`);
       await em.query(
         `UPDATE project_members m SET survey_project_id = v.sp, survey_project_name = v.name, survey_membership_id = v.mid, contract_type = v.ctype,
                 contract_accepted_at = v.accepted, status = v.status, project_tenant_id = COALESCE(m.project_tenant_id, v.tenant), updated_at = now()

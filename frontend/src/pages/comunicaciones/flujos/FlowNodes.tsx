@@ -333,7 +333,7 @@ export function UserInputNode({ data, selected }: NodeProps<FlowNode>) {
 }
 
 export function ActionNode({ data, selected }: NodeProps<FlowNode>) {
-  const { labels } = useContext(FlowEditorContext);
+  const { labels, members } = useContext(FlowEditorContext);
   const actions = data.actions || [];
   const terminal = actions.some((a) => a.type === "handoff" || a.type === "resolve");
   const options = useContext(FlowVariablesContext);
@@ -351,7 +351,9 @@ export function ActionNode({ data, selected }: NodeProps<FlowNode>) {
           ? "Sin acciones"
           : actions.some((a) => a.type === "send_template" && sendTemplateIssue(a))
             ? "Plantilla incompleta"
-            : null
+            : actions.some((a) => a.type === "assign_agent" && !a.agentId)
+              ? "Elige el agente"
+              : null
       }
     >
       {actions.length === 0 ? (
@@ -387,6 +389,10 @@ export function ActionNode({ data, selected }: NodeProps<FlowNode>) {
                 <>
                   Respuesta de validación <span className="rounded bg-muted px-1 font-mono">{a.variable || "?"}</span> ={" "}
                   <span className="rounded bg-muted px-1 font-mono">{a.value || "∅"}</span>
+                </>
+              ) : a.type === "assign_agent" ? (
+                <>
+                  Asignar a <span className="rounded bg-muted px-1">{members.find((m) => m.id === a.agentId)?.name || "(agente)"}</span>
                 </>
               ) : a.type === "add_label" || a.type === "remove_label" ? (
                 <>

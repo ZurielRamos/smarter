@@ -3123,9 +3123,16 @@ export class ChatsService {
 
       case 'assign_agent':
         if (action.value) {
+          const before = await this.clientRecordRepo.findOne({ where: { id: recordId }, select: { id: true, assignedTo: true } });
           await this.clientRecordRepo.update(recordId, {
             assignedTo: String(action.value),
           });
+          if (before?.assignedTo !== String(action.value)) {
+            await this.logAgentAssignment(inbox.tenantId, recordId, before?.assignedTo ?? null, String(action.value), {
+              kind: 'rule',
+              name: ruleName,
+            });
+          }
           await this.createSystemNote(
             conversation.id,
             `${ruleName}: contacto asignado a un agente.`,
@@ -5101,6 +5108,11 @@ export class ChatsService {
       }
     }
 
+    if (effects.assignAgent) {
+      await this.applyFlowAssignAgent(inbox, conversation, effects.assignAgent).catch((err) =>
+        console.warn('[ConversationFlow] Assign agent failed:', err?.message || err),
+      );
+    }
     // Validación telefónica (reclutamiento): resultado y respuestas que marcó el flujo.
     if (effects.validations?.length) {
       if (this.validationEffectsHandler) {
@@ -5126,6 +5138,7 @@ export class ChatsService {
     if (
       effects.handoff ||
       effects.resolve ||
+      effects.assignAgent ||
       effects.addLabelIds.length ||
       effects.removeLabelIds.length
     ) {
@@ -5168,6 +5181,93 @@ export class ChatsService {
    * no se escriben valores vacíos ni iguales, y en WhatsApp no se cambia el
    * teléfono (es el identificador del contacto). Deja una nota con lo guardado.
    */
+  /**
+   * Deja en la línea de tiempo del contacto quién lo asignó a quién y por qué vía (flujo, regla…), igual que
+   * una asignación manual. Con esto se puede saber qué agente lo tenía en una fecha.
+   */
+  private async logAgentAssignment(
+    tenantId: string,
+    recordId: string,
+    from: string | null,
+    to: string | null,
+    source: { kind: 'flow' | 'rule'; id?: string; name: string },
+  ): Promise<void> {
+    await this.activityRepo
+      .save(
+        this.activityRepo.create({
+          tenantId,
+          recordId,
+          type: 'assigned',
+          description: to ? 'Agente asignado' : 'Asignación removida',
+          metadata: {
+            assignedTo: to,
+            previousAssignedTo: from,
+            source: source.kind,
+            sourceId: source.id ?? null,
+            sourceName: source.name,
+          },
+          actorId: null,
+          actorName: source.kind === 'flow' ? `Flujo: ${source.name}` : `Regla: ${source.name}`,
+        }),
+      )
+      .catch(() => {});
+  }
+
+  /** «Asignar agente»: asigna el contacto de la conversación a un miembro activo de la cuenta. */
+  private async applyFlowAssignAgent(
+    inbox: Inbox,
+    conversation: Conversation,
+    assign: { agentId: string; flowId: string; flowName: string },
+  ): Promise<void> {
+    const agentId = assign.agentId;
+    const record = conversation.recordId
+      ? await this.clientRecordRepo.findOne({ where: { id: conversation.recordId } })
+      : null;
+    if (!record) {
+      await this.createSystemNote(
+        conversation.id,
+        '👤 Flujo: no se asignó el agente porque la conversación no tiene un contacto vinculado.',
+        inbox.tenantId,
+      );
+      return;
+    }
+    const member = await this.userTenantRepo.findOne({
+      where: { tenantId: inbox.tenantId, userId: agentId, status: 'active' },
+      relations: { user: true },
+    });
+    if (!member) {
+      await this.createSystemNote(
+        conversation.id,
+        '👤 Flujo: no se asignó el agente porque ya no es parte de la cuenta.',
+        inbox.tenantId,
+      );
+      return;
+    }
+    if (record.assignedTo === agentId) return;
+    await this.clientRecordRepo.update(record.id, { assignedTo: agentId });
+    await this.logAgentAssignment(inbox.tenantId, record.id, record.assignedTo, agentId, {
+      kind: 'flow',
+      id: assign.flowId,
+      name: assign.flowName,
+    });
+    await this.createSystemNote(
+      conversation.id,
+      `👤 Flujo: contacto asignado a ${member.user?.name || 'un agente'}.`,
+      inbox.tenantId,
+    );
+    const contactName =
+      [record.firstName, record.lastName].filter(Boolean).join(' ') || record.phone || 'Contacto';
+    this.notificationsService
+      .notify({
+        tenantId: inbox.tenantId,
+        userId: agentId,
+        type: 'contact_assigned',
+        title: `Te asignaron a ${contactName}`,
+        link: `/${inbox.tenantId}/clients/${record.id}`,
+        metadata: { recordId: record.id },
+      })
+      .catch(() => {});
+  }
   private async applyFlowContactUpdates(
     inbox: Inbox,
     conversation: Conversation,
