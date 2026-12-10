@@ -104,6 +104,8 @@ export interface FlowEffects {
   templateSends: FlowTemplateSend[];
   /** Validación telefónica (reclutamiento): resultado y respuestas de la encuesta {{validacion_id}}. */
   validations?: FlowValidationEffect[];
+  /** «Crear contacto»: campos (clave del CRM → valor ya resuelto) de cada contacto por crear. Los crea ChatsService. */
+  createContacts?: Record<string, string>[];
 }
 export interface FlowValidationEffect {
   validationId: string;
@@ -187,6 +189,8 @@ export interface FlowInput {
 
 export interface FlowContext {
   contactName?: string | null;
+  /** id de la conversación: disponible como {{conversation_id}} */
+  conversationId?: string | null;
   /**
    * Campos del CRM del contacto (sistema y personalizados) ya formateados como
    * texto, disponibles como {{clave}}. Vacío si la conversación no tiene un
@@ -1069,6 +1073,15 @@ export class ConversationFlowEngine {
                 ).trim();
                 if (value)
                   this.queueContactUpdate(action.field, value, context, result, action.keepExisting);
+                break;
+              }
+              case 'create_contact': {
+                const fields: Record<string, string> = {};
+                for (const f of action.contactFields ?? []) {
+                  const value = this.interpolate(f.value || '', variables, context).trim();
+                  if (f.field && value) fields[f.field] = value;
+                }
+                (result.effects.createContacts ??= []).push(fields);
                 break;
               }
               // Las acciones de proyecto se aplican al terminar el turno. Para que una
@@ -2083,6 +2096,7 @@ export class ConversationFlowEngine {
   ): string {
     if (key === 'contact_name' || key === 'contact.name')
       return context.contactName || '';
+    if (key === 'conversation_id') return context.conversationId || '';
     if (Object.prototype.hasOwnProperty.call(variables, key))
       return variables[key] ?? '';
     const contact = context.contact;

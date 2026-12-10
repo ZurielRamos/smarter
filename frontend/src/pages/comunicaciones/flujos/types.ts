@@ -233,6 +233,8 @@ export type FlowActionType =
   | "add_label"
   | "remove_label"
   | "update_contact"
+  // Crea un contacto nuevo en el CRM con los campos elegidos
+  | "create_contact"
   | "handoff"
   | "resolve"
   // Asigna el contacto a un agente de la cuenta
@@ -330,6 +332,8 @@ export interface FlowAction {
   labelId?: string;
   /** assign_agent: id del agente */
   agentId?: string;
+  /** create_contact: campos del contacto nuevo (el teléfono es obligatorio); el valor admite {{variables}} */
+  contactFields?: { field: string; value: string }[];
   /** update_contact: clave del campo del CRM; el valor va en `value` */
   field?: string;
   /** update_contact: con true no reemplaza el dato si el campo ya tiene valor (por defecto lo reemplaza) */
@@ -568,6 +572,7 @@ export const ACTION_LABELS: Record<FlowActionType, string> = {
   add_label: "Agregar etiqueta",
   remove_label: "Quitar etiqueta",
   update_contact: "Actualizar contacto",
+  create_contact: "Crear contacto",
   handoff: "Transferir a un agente",
   resolve: "Marcar como resuelta",
   assign_agent: "Asignar agente",

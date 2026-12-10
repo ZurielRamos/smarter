@@ -155,6 +155,7 @@ const ACTION_TYPES = new Set<FlowAction['type']>([
   'add_label',
   'remove_label',
   'update_contact',
+  'create_contact',
   'handoff',
   'resolve',
   'assign_agent',
@@ -734,6 +735,22 @@ export class ConversationFlowsService {
                 value: String(a.value ?? '').slice(0, 1000),
                 ...(a.keepExisting === true ? { keepExisting: true } : {}),
               });
+              continue;
+            }
+            if (a.type === 'create_contact') {
+              const seen = new Set<string>();
+              const contactFields: { field: string; value: string }[] = [];
+              for (const f of Array.isArray(a.contactFields) ? a.contactFields.slice(0, 40) : []) {
+                const field = await this.cleanContactField(
+                  f?.field,
+                  () => (customKeys ??= this.writableCustomKeys(flow.tenantId)),
+                  true,
+                );
+                if (!field || seen.has(field)) continue;
+                seen.add(field);
+                contactFields.push({ field, value: String(f?.value ?? '').slice(0, 1000) });
+              }
+              actions.push({ type: 'create_contact', contactFields });
               continue;
             }
             if (a.type === 'assign_agent') {

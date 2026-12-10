@@ -955,7 +955,12 @@ function ActionFields({
               compact
               aria-label={`Tipo de acción ${i + 1}`}
               value={a.type}
-              onChange={(v) => update(i, { type: v as FlowActionType })}
+              onChange={(v) =>
+                update(i, {
+                  type: v as FlowActionType,
+                  ...(v === "create_contact" && !a.contactFields ? { contactFields: [{ field: "phone", value: "" }] } : {}),
+                })
+              }
               options={typeOptions}
             />
             <button
@@ -1012,6 +1017,57 @@ function ActionFields({
               {a.field && <ReplaceToggle keepExisting={a.keepExisting} onChange={(keepExisting) => update(i, { keepExisting })} />}
             </div>
           )}
+          {a.type === "create_contact" && (() => {
+            const rows = a.contactFields ?? [];
+            const setRows = (next: { field: string; value: string }[]) => update(i, { contactFields: next });
+            const hasPhone = rows.some((f) => f.field === "phone" && f.value.trim());
+            return (
+              <div className="space-y-2">
+                {rows.map((f, ri) => (
+                  <div key={ri} className="space-y-1.5 rounded-md bg-muted/40 p-2">
+                    <div className="flex items-center gap-1.5">
+                      <FlowSelect
+                        compact
+                        searchable
+                        aria-label={`Campo ${ri + 1}`}
+                        value={f.field}
+                        onChange={(v) => setRows(rows.map((r, idx) => (idx === ri ? { field: v, value: v !== f.field ? "" : r.value } : r)))}
+                        placeholder="Selecciona un campo del CRM…"
+                        options={[
+                          ...(f.field && !crmOptions.some((o) => o.value === f.field) ? [{ value: f.field, label: f.field, group: "Otros" }] : []),
+                          ...crmOptions.filter((o) => o.value === f.field || !rows.some((r) => r.field === o.value)),
+                        ]}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Quitar campo ${ri + 1}`}
+                        onClick={() => setRows(rows.filter((_, idx) => idx !== ri))}
+                        className="p-1.5 rounded-md hover:bg-muted text-muted-foreground hover:text-red-600 transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <UpdateContactValue
+                      field={crmFields.find((o) => o.key === f.field)}
+                      value={f.value}
+                      onChange={(v) => setRows(rows.map((r, idx) => (idx === ri ? { ...r, value: v } : r)))}
+                    />
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setRows([...rows, { field: "", value: "" }])}
+                  className="flex w-full items-center justify-center gap-1.5 px-3 py-1 rounded-lg border border-dashed border-border text-[11px] font-medium text-muted-foreground hover:bg-muted transition-colors"
+                >
+                  <Plus className="h-3 w-3" /> Agregar campo
+                </button>
+                {!hasPhone && <p className="text-[11px] text-amber-600 dark:text-amber-400">Agrega el campo Teléfono con un valor: sin él no se crea el contacto.</p>}
+                <p className="text-[11px] text-muted-foreground">
+                  Crea un contacto nuevo en el CRM con estos datos. Si ya existe uno con ese teléfono no se duplica: solo se completan sus campos vacíos. Un número de 10 dígitos se toma como +57.
+                </p>
+              </div>
+            );
+          })()}
           {a.type === "validation_result" && (
             <div className="space-y-2">
               <FlowSelect

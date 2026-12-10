@@ -304,6 +304,7 @@ export type FlowActionType =
   | 'add_label'
   | 'remove_label'
   | 'update_contact'
+  | 'create_contact'
   | 'handoff'
   | 'resolve'
   | 'assign_agent'
@@ -332,6 +333,8 @@ export interface FlowAction {
   agentId?: string;
   /** update_contact: clave del campo del CRM (el valor va en `value`, admite {{variables}}) */
   field?: string;
+  /** create_contact: campos del contacto nuevo (el teléfono es obligatorio); el valor admite {{variables}} */
+  contactFields?: { field: string; value: string }[];
   /** update_contact: con true no reemplaza el dato si el campo ya tiene valor (por defecto lo reemplaza) */
   keepExisting?: boolean;
 

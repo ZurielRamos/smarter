@@ -4776,6 +4776,7 @@ export class ChatsService {
       ? await this.clientRecordRepo.findOne({ where: { id: conversation.recordId, tenantId: origin.tenantId } })
       : null;
     const ctx: FlowContext = {
+      conversationId: conversation.id,
       contactName: conversation.contactName,
       contact: buildContactVariables(source),
     };
@@ -4847,6 +4848,7 @@ export class ChatsService {
 
     ]);
     return {
+      conversationId: conversation.id,
       contactName: conversation.contactName,
       contact: buildContactVariables(record),
       // Datos que usan las reglas del nodo Condición.
@@ -5053,6 +5055,15 @@ export class ChatsService {
           '[ConversationFlow] Contact update failed:',
           err?.message || err,
         ),
+      );
+    }
+    if (result.effects.createContacts?.length) {
+      await this.applyFlowCreateContacts(
+        inbox,
+        conversation,
+        result.effects.createContacts,
+      ).catch((err) =>
+        console.warn('[ConversationFlow] Create contact failed:', err?.message || err),
       );
     }
     // Sincronizar el objeto del pipeline para que un save posterior no pise el estado.
@@ -5296,24 +5307,56 @@ export class ChatsService {
     const catalog = await this.conversationFlowsService.getVariableCatalog(
       inbox.tenantId,
     );
-    const customByKey = new Map(catalog.custom.map((f) => [f.key, f]));
-    // Con las opciones de la cuenta (estado, canal…), no con la lista fija del código.
-    const systemByKey = new Map(catalog.crm.map((f) => [f.key, f]));
     const isPhoneChannel =
       inbox.channel === 'whatsapp' || inbox.channel === 'evolution';
+    const { saved, skipped, nameChanged } = this.assignContactFields(
+      record,
+      entries,
+      catalog,
+      { skipPhone: isPhoneChannel },
+    );
+
+    if (nameChanged && !updates.fullName) {
+      record.fullName = [record.firstName, record.lastName]
+        .filter(Boolean)
+        .join(' ');
+    }
+    if (saved.length) {
+      await this.clientRecordRepo.save(record);
+      await this.createSystemNote(
+        conversation.id,
+        `📋 Flujo guardó en el CRM: ${saved.join(', ')}`,
+        inbox.tenantId,
+      );
+    }
+    if (skipped.length) {
+      await this.createSystemNote(
+        conversation.id,
+        `⚠️ Flujo: no se guardó en el CRM ${skipped.join('; ')}`,
+        inbox.tenantId,
+      );
+    }
+  }
+
+  /**
+   * Escribe en `record` (sin guardarlo) los campos del CRM indicados. Los de
+   * sistema se validan contra las opciones de la cuenta; los personalizados por
+   * su tipo. Con `onlyEmpty` no pisa los que ya tienen valor.
+   */
+  private assignContactFields(
+    record: ClientRecord,
+    entries: [string, string][],
+    catalog: Awaited<ReturnType<ConversationFlowsService['getVariableCatalog']>>,
+    opts: { skipPhone: boolean; onlyEmpty?: boolean },
+  ): { saved: string[]; skipped: string[]; nameChanged: boolean } {
     const r = record as unknown as Record<string, unknown>;
     const saved: string[] = [];
     const skipped: string[] = [];
     let nameChanged = false;
-
     const sameAs = (a: unknown, b: unknown) =>
-      String(a ?? '')
-        .trim()
-        .toLowerCase() ===
-      String(b ?? '')
-        .trim()
-        .toLowerCase();
-
+      String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+    const systemByKey = new Map(catalog.crm.map((f) => [f.key, f]));
+    const customByKey = new Map(catalog.custom.map((f) => [f.key, f]));
     for (const [key, raw] of entries) {
       const value = raw.trim();
       const system = systemByKey.get(key);
@@ -5323,7 +5366,7 @@ export class ChatsService {
         system &&
         (WRITABLE_CONTACT_KEYS.has(key) || ACTION_ONLY_CONTACT_KEYS.has(key))
       ) {
-        if (key === 'phone' && isPhoneChannel) {
+        if (key === 'phone' && opts.skipPhone) {
           skipped.push(
             `${system.label} (es el identificador del contacto en WhatsApp)`,
           );
@@ -5355,6 +5398,7 @@ export class ChatsService {
             ? (r[key] as Date).toISOString().slice(0, 10)
             : r[key];
         if (sameAs(toStore, current)) continue;
+        if (opts.onlyEmpty && String(current ?? '').trim()) continue;
         r[key] = toStore;
         if (key === 'firstName' || key === 'lastName') nameChanged = true;
         saved.push(`${system.label}: ${toStore}`);
@@ -5367,31 +5411,81 @@ export class ChatsService {
             ? Number(value)
             : value;
         if (sameAs(stored, record.customData?.[key])) continue;
+        if (opts.onlyEmpty && String(record.customData?.[key] ?? '').trim()) continue;
         record.customData = { ...(record.customData || {}), [key]: stored };
         saved.push(`${custom.label}: ${value}`);
       }
       // Claves que ya no existen (campo borrado): se ignoran.
     }
+    return { saved, skipped, nameChanged };
+  }
 
-    if (nameChanged && !updates.fullName) {
-      record.fullName = [record.firstName, record.lastName]
-        .filter(Boolean)
-        .join(' ');
-    }
-    if (saved.length) {
-      await this.clientRecordRepo.save(record);
+  /**
+   * «Crear contacto»: crea en el CRM cada contacto que pidió el flujo. El teléfono
+   * es obligatorio y es lo que evita duplicados: si ya existe, no se crea otro y
+   * solo se completan los campos que tenía vacíos.
+   */
+  private async applyFlowCreateContacts(
+    inbox: Inbox,
+    conversation: Conversation,
+    contacts: Record<string, string>[],
+  ): Promise<void> {
+    const catalog = await this.conversationFlowsService.getVariableCatalog(inbox.tenantId);
+    for (const fields of contacts) {
+      // Solo dígitos; un número de 10 dígitos se toma como colombiano (+57).
+      let phone = (fields.phone || '').replace(/\D/g, '');
+      if (phone.length === 10) phone = `57${phone}`;
+      if (phone.length < 8 || phone.length > 15) {
+        await this.createSystemNote(
+          conversation.id,
+          fields.phone
+            ? `⚠ Flujo: no se creó el contacto porque el teléfono «${fields.phone}» no es válido.`
+            : '⚠ Flujo: no se creó el contacto porque no llegó un teléfono.',
+          inbox.tenantId,
+        );
+        continue;
+      }
+      const entries = Object.entries(fields).filter(([k]) => k !== 'phone') as [string, string][];
+      let record = await this.findRecordByPhoneFlexible(phone, inbox.tenantId);
+      const existed = !!record;
+      if (!record) {
+        record = this.clientRecordRepo.create({
+          tenantId: inbox.tenantId,
+          phone,
+          status: 'lead',
+          channelSource: inbox.id,
+        } as Partial<ClientRecord>);
+        // Solo «nombre completo»: se reparte en nombre y apellido para que se vea en el CRM.
+        const full = (fields.fullName || '').trim();
+        if (full && !fields.firstName && !fields.lastName) {
+          const [first, ...rest] = full.split(/\s+/);
+          record.firstName = first;
+          record.lastName = rest.join(' ');
+        }
+      }
+      const { saved, skipped, nameChanged } = this.assignContactFields(record, entries, catalog, {
+        skipPhone: false,
+        onlyEmpty: existed,
+      });
+      if (nameChanged && !fields.fullName) {
+        record.fullName = [record.firstName, record.lastName].filter(Boolean).join(' ');
+      }
+      if (!existed || saved.length) record = await this.clientRecordRepo.save(record);
+      const who = [record.firstName, record.lastName].filter(Boolean).join(' ') || phone;
       await this.createSystemNote(
         conversation.id,
-        `📋 Flujo guardó en el CRM: ${saved.join(', ')}`,
+        existed
+          ? `👤 Flujo: el contacto ${who} (${phone}) ya existía, no se creó otro${saved.length ? `. Se completó: ${saved.join(', ')}` : ''}`
+          : `👤 Flujo creó el contacto ${who} (${phone})${saved.length ? ` con: ${saved.join(', ')}` : ''}`,
         inbox.tenantId,
       );
-    }
-    if (skipped.length) {
-      await this.createSystemNote(
-        conversation.id,
-        `⚠️ Flujo: no se guardó en el CRM ${skipped.join('; ')}`,
-        inbox.tenantId,
-      );
+      if (skipped.length) {
+        await this.createSystemNote(
+          conversation.id,
+          `⚠ Flujo: al crear el contacto no se guardó ${skipped.join('; ')}`,
+          inbox.tenantId,
+        );
+      }
     }
   }
 

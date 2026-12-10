@@ -237,6 +237,11 @@ export const FLOW_SPECIAL_VARIABLES: {
     description: 'Nombre con el que aparece en el chat',
   },
   {
+    key: 'conversation_id',
+    label: 'ID de la conversación',
+    description: 'Identificador de la conversación (p. ej. para armar el enlace a ella)',
+  },
+  {
     key: 'last_button',
     label: 'Último botón pulsado',
     description: 'Título del último botón de respuesta que eligió',

@@ -353,7 +353,9 @@ export function ActionNode({ data, selected }: NodeProps<FlowNode>) {
             ? "Plantilla incompleta"
             : actions.some((a) => a.type === "assign_agent" && !a.agentId)
               ? "Elige el agente"
-              : null
+              : actions.some((a) => a.type === "create_contact" && !a.contactFields?.some((f) => f.field === "phone" && f.value.trim()))
+                ? "Falta el teléfono del contacto"
+                : null
       }
     >
       {actions.length === 0 ? (
@@ -371,6 +373,13 @@ export function ActionNode({ data, selected }: NodeProps<FlowNode>) {
                 <>
                   Contacto: <span className="rounded bg-muted px-1">{fieldName(a.field)}</span> ={" "}
                   <span className="rounded bg-muted px-1 font-mono">{a.value || "∅"}</span>
+                </>
+              ) : a.type === "create_contact" ? (
+                <>
+                  Crear contacto{" "}
+                  <span className="rounded bg-muted px-1">
+                    {(a.contactFields ?? []).map((f) => fieldName(f.field)).join(", ") || "∅"}
+                  </span>
                 </>
               ) : a.type === "send_template" ? (
                 <>
