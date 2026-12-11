@@ -74,7 +74,9 @@ export class SurveyProjectSync {
   async enqueueProject(em: EntityManager, project: RecruitmentProject): Promise<void> {
     const orgId = await this.syncedOrgFor(project);
     if (!orgId) return;
-    if (project.surveyId != null && project.surveySyncHash && (await this.localHash(em, project, orgId)) === project.surveySyncHash) return;
+    // Los proyectos se crean en Survey y aquí solo se vinculan: sin vínculo no se envía (no se crea en Survey).
+    if (project.surveyId == null) return;
+    if (project.surveySyncHash && (await this.localHash(em, project, orgId)) === project.surveySyncHash) return;
     await this.core.enqueue(em, orgId, project.id, 'upsert', ENTITY);
   }
 
@@ -83,6 +85,8 @@ export class SurveyProjectSync {
     const project = await repo.findOne({ where: { id: row.entityId } });
     // El proyecto ya no existe o ya no pertenece a la organización que sincroniza: nada que enviar.
     if (!project || (await this.syncedOrgFor(project)) !== row.tenantId) return this.core.markSent(row);
+    // Sin vínculo no se crea en Survey (cambios ya encolados antes de esta regla incluidos).
+    if (project.surveyId == null) return this.core.markSent(row);
     const orgId = row.tenantId;
 
     // Un id survey escrito a mano antes de sincronizar no se pisa con los datos de Smarter:
@@ -309,7 +313,9 @@ export class SurveyProjectSync {
     const projects = await this.ds.getRepository(RecruitmentProject).find({ where: { organizationTenantId: orgId } });
     let enqueued = 0;
     for (const p of projects) {
-      if (p.surveyId != null && p.surveySyncHash && (await this.localHash(this.ds.manager, p, orgId)) === p.surveySyncHash) continue;
+      // Sin vínculo no se envía: los proyectos se crean en Survey.
+      if (p.surveyId == null) continue;
+      if (p.surveySyncHash && (await this.localHash(this.ds.manager, p, orgId)) === p.surveySyncHash) continue;
       await this.core.enqueue(this.ds.manager, orgId, p.id, 'upsert', ENTITY);
       enqueued++;
     }

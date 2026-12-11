@@ -42,8 +42,8 @@ export interface ProjectSettings extends ProjectSurveyFields {
 
 /** Lo que se envía al guardar. `organizationTenantId` solo lo acepta el backend de un superadmin. */
 export interface ProjectSettingsInput extends Partial<ProjectSurveyFields> {
-  name: string;
-  description: string;
+  name?: string;
+  description?: string;
   surveyId?: number | null;
   organizationTenantId?: string | null;
   enabled?: boolean;

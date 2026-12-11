@@ -148,11 +148,12 @@ export class ProjectService {
    * proyecto necesita cliente y muestra (Survey los exige).
    */
   async save(tenantId: string, input: ProjectSettingsInput, canSetParent: boolean): Promise<ProjectSettings> {
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (!name) throw new BadRequestException('El nombre del proyecto es obligatorio');
-    if (name.length > 120) throw new BadRequestException('El nombre no puede superar 120 caracteres');
-    const description = input.description == null ? '' : String(input.description).trim();
-    if (Buffer.byteLength(description, 'utf8') > TEXT_BYTES) throw new BadRequestException('La descripción es demasiado larga');
+    // El nombre y la descripción son opcionales en la entrada (la ficha del proyecto vive en Survey): sin ellos se conservan.
+    const name = input.name === undefined ? undefined : typeof input.name === 'string' ? input.name.trim() : '';
+    if (name !== undefined && !name) throw new BadRequestException('El nombre del proyecto es obligatorio');
+    if (name && name.length > 120) throw new BadRequestException('El nombre no puede superar 120 caracteres');
+    const description = input.description === undefined ? undefined : input.description == null ? '' : String(input.description).trim();
+    if (description && Buffer.byteLength(description, 'utf8') > TEXT_BYTES) throw new BadRequestException('La descripción es demasiado larga');
     if (input.organizationTenantId !== undefined && !canSetParent) {
       throw new BadRequestException('Solo un superadmin puede cambiar la organización');
     }
@@ -162,8 +163,12 @@ export class ProjectService {
     const orgId = organizationId !== undefined ? organizationId : project.organizationTenantId;
     const syncing = !!orgId && !!this.surveySync && (await this.surveySync.isSyncedTenant(orgId));
 
-    const changes: Partial<RecruitmentProject> = { name, description: description || null };
-    if (!syncing) changes.surveyId = this.parseSurveyId(input.surveyId);
+    const changes: Partial<RecruitmentProject> = {
+      ...(name !== undefined ? { name } : {}),
+      ...(description !== undefined ? { description: description || null } : {}),
+    };
+    // El id de Survey solo se escribe a mano si la organización no sincroniza, y solo si viene en la entrada.
+    if (!syncing && has(input, 'surveyId')) changes.surveyId = this.parseSurveyId(input.surveyId);
     if (organizationId !== undefined) changes.organizationTenantId = organizationId;
     await this.readSurveyFields(input, project, orgId, changes);
 
@@ -172,7 +177,8 @@ export class ProjectService {
       changes.clientOrganizationId = null;
     }
     const next = { ...project, ...changes } as RecruitmentProject;
-    if (syncing) {
+    // Lo que Survey exige solo aplica a un proyecto vinculado (los proyectos se crean en Survey, no desde aquí).
+    if (syncing && next.surveyId != null) {
       if (!next.clientOrganizationId) throw new BadRequestException('Elige el cliente del proyecto: Survey lo exige');
       if (next.sample == null) throw new BadRequestException('Indica la muestra del proyecto: Survey la exige');
       if (next.hasCoordination == null) throw new BadRequestException('Indica si el proyecto tiene valor de coordinación: Survey lo exige');

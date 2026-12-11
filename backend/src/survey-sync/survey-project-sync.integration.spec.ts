@@ -136,51 +136,52 @@ suite('Sincronización de proyectos con Survey (PostgreSQL)', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('crea el proyecto en Survey con su cliente y guarda el id', async () => {
+  /** Proyecto de la cuenta vinculado a uno existente de Survey (los proyectos se crean en Survey). */
+  const linked = async (over: Record<string, unknown> = {}) => {
+    const client = await mkClient('C');
+    await flush();
+    const existing = survey.addProject({ nombre: 'Frescas 2026', cliente_id: 1, muestra: 300, ...over });
+    await projects.save(R.id, { organizationTenantId: ORG.id, clientOrganizationId: client.id }, true);
+    await projects.linkSurveyProject(R.id, existing.id);
+    await flush();
+    return { client, existing };
+  };
+  it('un proyecto sin vincular no se crea en Survey (se guarda sin nombre ni muestra)', async () => {
     const client = await mkClient('Porkcolombia');
-    await flush(); // el cliente llega primero a Survey
-    const saved = await projects.save(R.id, { ...base({ organizationTenantId: ORG.id }), clientOrganizationId: client.id, driveId: 'abc', whatsappCountry: 'CO', whatsappNumber: '300 111 2222' }, true);
+    await flush();
+    const saved = await projects.save(R.id, { organizationTenantId: ORG.id, clientOrganizationId: client.id, driveId: 'abc', sheetIndex: 'Respuestas' }, true);
+    expect(saved).toMatchObject({ surveyId: null, driveId: 'abc', sheetIndex: 'Respuestas' });
     expect(saved.surveySync.active).toBe(true);
     await flush();
-    expect(survey.proyectos).toHaveLength(1);
-    expect(survey.proyectos[0]).toMatchObject({ nombre: 'Porkcolombia | Frescas', cliente_id: 1, muestra: 300, muestra_restante: 300, id_drive: 'abc', whatsapp_numero: '3001112222', id_smarter: R.id });
-    const p = await repo().findOneByOrFail({ tenantId: R.id });
-    expect(p).toMatchObject({ surveyId: survey.proyectos[0].id, sampleRemaining: 300, surveyVersion: 1 });
-  });
-
-  it('espera a que el cliente esté en Survey antes de enviar el proyecto', async () => {
-    const client = await mkClient('Nuevo');
-    await projects.save(R.id, { ...base({ organizationTenantId: ORG.id }), clientOrganizationId: client.id }, true);
-    // El cliente y el proyecto están en cola; el proyecto puede salir primero.
-    await ds.query(`UPDATE survey_sync_outbox SET created_at = now() - interval '1 hour' WHERE entity = 'project'`);
-    await sync.processOutbox(1);
-    const [row] = await outbox();
-    expect(row).toMatchObject({ status: 'pending', attempts: 1 });
-    expect(row.last_error).toContain('aún no está en Survey');
-    await flush();
-    expect(survey.proyectos[0]?.cliente_id).toBe(1);
-  });
-
-  it('exige cliente y muestra cuando la organización sincroniza, pero no si no sincroniza', async () => {
-    await expect(projects.save(R.id, { ...base({ organizationTenantId: ORG.id }) }, true)).rejects.toThrow('cliente');
-    const client = await mkClient('C');
-    await expect(projects.save(R.id, { ...base({ organizationTenantId: ORG.id, sample: null }), clientOrganizationId: client.id }, true)).rejects.toThrow('muestra');
-    await expect(projects.save(R.id, { ...base({ organizationTenantId: ORG.id, hasCoordination: null }), clientOrganizationId: client.id }, true)).rejects.toThrow('coordinación');
-    await projects.save(R.id, base({ organizationTenantId: OTHER_ORG.id, sample: null }), true);
-    await flush();
     expect(survey.proyectos).toHaveLength(0);
+    expect(survey.calls.filter((c) => c.payload?.event === 'project.upserted')).toHaveLength(0);
   });
-
+  it('vinculado: los cambios de la cuenta (cliente, hoja) se envían a Survey; espera a que el cliente esté allá', async () => {
+    const { existing } = await linked();
+    await projects.save(R.id, { driveId: 'drive-2', sheetIndex: 'Hoja 1' }, true);
+    await flush();
+    expect(survey.proyectos[0]).toMatchObject({ id: existing.id, id_drive: 'drive-2', sheet_index: 'Hoja 1', id_smarter: R.id });
+    const nuevo = await mkClient('Nuevo');
+    await projects.save(R.id, { clientOrganizationId: nuevo.id }, true);
+    await ds.query(`UPDATE survey_sync_outbox SET created_at = now() - interval '1 hour' WHERE entity = 'project' AND status = 'pending'`);
+    await sync.processOutbox(1);
+    const row = (await outbox()).find((r: any) => r.status === 'pending');
+    expect(row?.last_error).toContain('aún no está en Survey');
+    await flush();
+    expect(survey.proyectos[0].cliente_id).toBe(2);
+  });
+  it('vinculado, exige el cliente; sin vincular no exige nada', async () => {
+    await projects.save(R.id, { organizationTenantId: ORG.id }, true);
+    await linked();
+    await expect(projects.save(R.id, { clientOrganizationId: null }, true)).rejects.toThrow('cliente');
+  });
   it('el cliente debe ser una empresa cliente de la organización del proyecto', async () => {
     const foreign = await mkClient('Ajeno', OTHER_ORG);
     await expect(projects.save(R.id, { ...base({ organizationTenantId: ORG.id }), clientOrganizationId: foreign.id }, true)).rejects.toThrow('cliente');
   });
 
   it('guardar FAQ o landing no reenvía el proyecto', async () => {
-    const client = await mkClient('C');
-    await flush();
-    await projects.save(R.id, { ...base({ organizationTenantId: ORG.id }), clientOrganizationId: client.id }, true);
-    await flush();
+    await linked();
     const calls = survey.calls.filter((c) => c.payload.event === 'project.upserted').length;
     await projects.saveFaq(R.id, { items: [{ question: '¿Qué?', answer: 'Esto' }] });
     await flush();
@@ -188,10 +189,7 @@ suite('Sincronización de proyectos con Survey (PostgreSQL)', () => {
   });
 
   it('trae los cambios de Survey, incluida la muestra restante, sin eco', async () => {
-    const client = await mkClient('C');
-    await flush();
-    await projects.save(R.id, { ...base({ organizationTenantId: ORG.id }), clientOrganizationId: client.id }, true);
-    await flush();
+    await linked();
     await sync.pullTenant(ORG.id); // eco de lo enviado
     const sent = survey.calls.filter((c) => c.payload.event === 'project.upserted').length;
     survey.edit(survey.proyectos[0], { bonos: 'Bono por calidad', muestra_restante: 250, campo_cerrado: 1, fecha_cierre_campo: '2026-03-02 08:00:00' });
@@ -254,10 +252,7 @@ suite('Sincronización de proyectos con Survey (PostgreSQL)', () => {
   });
 
   it('si ambos cambian, gana el más reciente', async () => {
-    const client = await mkClient('C');
-    await flush();
-    await projects.save(R.id, { ...base({ organizationTenantId: ORG.id }), clientOrganizationId: client.id }, true);
-    await flush();
+    await linked();
     await sync.pullTenant(ORG.id);
     await projects.save(R.id, { ...base(), bonuses: 'local' }, true);
     survey.clock = Date.now() + 60_000;
@@ -269,18 +264,23 @@ suite('Sincronización de proyectos con Survey (PostgreSQL)', () => {
     expect(survey.proyectos[0].bonos).toBe('remoto');
   });
 
-  it('reconcile encola los proyectos de la organización que Survey no tiene', async () => {
+  it('reconcile encola los proyectos vinculados con diferencias, no los sin vincular', async () => {
     const client = await mkClient('C');
     await flush();
+    await projects.save(R.id, { organizationTenantId: ORG.id, clientOrganizationId: client.id }, true);
+    expect((await sync.reconcile(ORG.id)).enqueued).toBe(0); // sin vincular: no se crea en Survey
+    const existing = survey.addProject({ nombre: 'X', cliente_id: 1 });
+    await projects.linkSurveyProject(R.id, existing.id);
+    await flush();
     jest.spyOn(sync, 'globalEnabled', 'get').mockReturnValue(false);
-    await projects.save(R.id, { ...base({ organizationTenantId: ORG.id }), clientOrganizationId: client.id }, true);
+    await projects.save(R.id, { driveId: 'nuevo-drive' }, true);
     jest.restoreAllMocks();
     jest.spyOn(sync, 'post').mockImplementation(survey.post);
     sync.invalidateCache();
-    expect(await outbox()).toHaveLength(0);
+    await ds.query(`DELETE FROM survey_sync_outbox`);
     expect((await sync.reconcile(ORG.id)).enqueued).toBe(1);
     await flush();
-    expect(survey.proyectos).toHaveLength(1);
+    expect(survey.proyectos[0].id_drive).toBe('nuevo-drive');
     expect((await sync.reconcile(ORG.id)).enqueued).toBe(0);
   });
 });

@@ -230,6 +230,8 @@ export const ChatPanel = memo(function ChatPanel({
   );
 
   const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+  const MORE_REACTION_EMOJIS = ["😀", "😊", "😍", "🥰", "😘", "😎", "🤔", "😅", "😭", "😡", "🤯", "😴", "👏", "🙌", "💪", "🤝", "👌", "✌️", "👋", "🤞", "🔥", "🎉", "💯", "✅", "❌", "⭐", "💚", "💙", "💔", "🚀", "👀", "🙈", "🤗", "😉", "🥳", "😇", "😬", "🤩", "😜", "👎"];
+  const [showMoreReactions, setShowMoreReactions] = useState(false);
   const handleReact = useCallback(async (msg: Message, emoji: string) => {
     if (!activeConversation) return;
     // Mismo emoji que ya puso el equipo: se quita la reacción.
@@ -269,6 +271,7 @@ export const ChatPanel = memo(function ChatPanel({
   }, [activeConversation, setMessages]);
   const handleMsgContextMenu = useCallback((e: React.MouseEvent, msg: Message) => {
     e.preventDefault();
+    setShowMoreReactions(false);
     setMsgContextMenu({ x: e.clientX, y: e.clientY, message: msg });
   }, []);
 
@@ -760,6 +763,27 @@ export const ChatPanel = memo(function ChatPanel({
                   </button>
                 );
               })}
+              <button
+                onClick={() => setShowMoreReactions((v) => !v)}
+                className="h-8 w-8 rounded-full text-lg text-muted-foreground hover:bg-muted transition-colors"
+                aria-label="Más emojis"
+              >
+                +
+              </button>
+            </div>
+          )}
+          {showMoreReactions && (
+            <div className="grid grid-cols-6 gap-0.5 px-2 pb-1.5 border-b border-border mb-1 max-h-40 overflow-y-auto">
+              {MORE_REACTION_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={() => { handleReact(msgContextMenu.message, emoji); setMsgContextMenu(null); }}
+                  className="h-8 w-8 rounded-full text-lg hover:bg-muted transition-colors"
+                  aria-label={`Reaccionar con ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
             </div>
           )}
           <button onClick={() => { setReplyTo(msgContextMenu.message); setMsgContextMenu(null); }} className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors">
