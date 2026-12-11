@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { AudioPlayer } from "./AudioPlayer";
 import { createPortal } from "react-dom";
 import { StickyNote, Image, ClipboardList, Loader2, ExternalLink, Phone } from "lucide-react";
 import { formatWhatsAppText } from "@/utils/whatsapp-format";
@@ -48,6 +49,9 @@ export const MessageBubble = memo(function MessageBubble({
   onContextMenu,
   onReplyClick,
 }: MessageBubbleProps) {
+  // Reacciones guardadas como mensaje antes de soportarlas: el webhook no
+  // conservó a qué mensaje reaccionaban, así que no se pueden asociar.
+  if (msg.direction === "inbound" && msg.messageType === "text" && msg.content === "[reaction]") return null;
   if (msg.messageType === "system") {
     return (
       <div id={`msg-${msg.id}`} className="flex justify-center">
@@ -164,7 +168,7 @@ function MediaContent({ msg }: { msg: Message }) {
     return <video src={msg.mediaUrl} controls className="rounded-lg max-w-full max-h-60 mb-1" />;
   }
   if (msg.messageType === "audio" || msg.mediaMimeType?.startsWith("audio/")) {
-    return <audio src={msg.mediaUrl} controls className="max-w-full mb-1" />;
+    return <AudioPlayer id={msg.id} src={msg.mediaUrl} />;
   }
   if (msg.messageType === "document" || msg.mediaMimeType?.startsWith("application/")) {
     return (

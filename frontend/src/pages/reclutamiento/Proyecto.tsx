@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -8,13 +8,12 @@ import {
   FileSignature,
   FileSpreadsheet,
   Info,
-  Link2,
+  FileText,
   Loader2,
   MessageCircle,
   PencilLine,
   RefreshCw,
   Save,
-  Search,
   Target,
   Users,
   Wallet,
@@ -23,7 +22,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { TenantSearchSelect } from "@/components/TenantSearchSelect";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { ModalShell, Segmented, Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
+import { Segmented, Spinner, inputClass, primaryButton } from "@/components/FormKit";
 import { DropdownSelect } from "@/components/ui/dropdown-select";
 import { NumberField } from "@/components/ui/number-field";
 import { SheetTabPicker } from "./SheetTabPicker";
@@ -229,7 +228,7 @@ function HtmlEditor({ value, onChange, rows = 6, placeholder }: { value: string;
 }
 
 /** Estado de la sincronización con Survey, explicado. */
-function SyncBanner({ settings, onLink }: { settings: ProjectSettings; onLink: () => void }) {
+function SyncBanner({ settings }: { settings: ProjectSettings }) {
   const sync = settings.surveySync;
   if (!settings.organizationTenantId) {
     return (
@@ -257,15 +256,9 @@ function SyncBanner({ settings, onLink }: { settings: ProjectSettings; onLink: (
       <Banner
         tone="info"
         icon={<RefreshCw className="h-4 w-4" />}
-        title="Este proyecto aún no existe en Survey"
-        action={
-          <button type="button" className={secondaryButton} onClick={onLink}>
-            <Link2 className="h-3.5 w-3.5" />
-            Vincular con uno existente
-          </button>
-        }
+        title="Este proyecto aún no está vinculado a Survey"
       >
-        Tienes dos opciones: si el proyecto ya está creado en Survey, vincúlalo para traer sus datos. Si es nuevo, completa los campos marcados como obligatorios y guarda: se creará en Survey en unos segundos.
+        Elige el proyecto de Survey en «Proyecto» (abajo) para traer sus datos. Si es un proyecto nuevo, completa los campos obligatorios y guarda: se creará en Survey en unos segundos.
       </Banner>
     );
   }
@@ -315,8 +308,6 @@ export function Proyecto() {
   const [clients, setClients] = useState<ProjectClientOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [linkOpen, setLinkOpen] = useState(false);
-
   const load = (p: ProjectSettings) => {
     setSettings(p);
     setForm(toForm(p));
@@ -335,14 +326,23 @@ export function Proyecto() {
     };
   }, [tenantId]);
 
-  // Los clientes dependen de la organización guardada.
+  // Los clientes son los de la organización elegida en el formulario (aunque aún no se guarde).
+  const clientsOrgId = (canSetOrganization ? form?.organizationTenantId : settings?.organizationTenantId) || "";
   useEffect(() => {
-    if (!tenantId || !settings?.organizationTenantId) {
+    if (!tenantId || !clientsOrgId) {
       setClients([]);
       return;
     }
-    reclutamientoApi.getProjectClients(tenantId).then(setClients).catch(() => setClients([]));
-  }, [tenantId, settings?.organizationTenantId]);
+    let alive = true;
+    reclutamientoApi
+      .getProjectClients(tenantId, clientsOrgId !== settings?.organizationTenantId ? clientsOrgId : undefined)
+      .then((c) => alive && setClients(c))
+      .catch(() => alive && setClients([]));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantId, clientsOrgId, settings?.organizationTenantId]);
 
   const syncing = !!settings?.surveySync.active;
   // Lo que Survey exige se marca aunque el servidor esté apagado: se enviará al encenderse.
@@ -371,13 +371,13 @@ export function Proyecto() {
     if (!form) return [];
     const out: string[] = [];
     if (!form.name.trim()) out.push("el nombre");
-    if (requiredMarks && !orgChanged) {
+    if (requiredMarks) {
       if (!form.clientOrganizationId) out.push("el cliente");
       if (form.sample == null) out.push("la muestra");
       if (form.coordination === "unset") out.push("si tiene valor de coordinación");
     }
     return out;
-  }, [form, requiredMarks, orgChanged]);
+  }, [form, requiredMarks]);
 
   const dirty = !!settings && !!form && JSON.stringify(toForm(settings)) !== JSON.stringify(form);
   const canSave = dirty && missing.length === 0 && surveyValid && !whatsappError && !coordinationValueError && !saving;
@@ -388,11 +388,11 @@ export function Proyecto() {
       ...clients.map((c) => ({ value: c.id, label: c.inSurvey || !requiredMarks ? c.name : `${c.name} (se está enviando a Survey)` })),
     ];
     // El cliente guardado puede ya no estar en la lista (por ejemplo, eliminado).
-    if (settings?.clientOrganizationId && !clients.some((c) => c.id === settings.clientOrganizationId)) {
+    if (!orgChanged && settings?.clientOrganizationId && !clients.some((c) => c.id === settings.clientOrganizationId)) {
       opts.push({ value: settings.clientOrganizationId, label: settings.clientName ?? "Cliente eliminado" });
     }
     return opts;
-  }, [clients, settings, requiredMarks]);
+  }, [clients, settings, requiredMarks, orgChanged]);
 
   const countryOptions = useMemo(
     () => [{ value: "", label: "Elige el país" }, ...COUNTRY_CODES.map((c) => ({ value: c.iso, label: `${c.flag} ${c.name} (${c.dial})` }))],
@@ -411,8 +411,7 @@ export function Proyecto() {
         description: form.description.trim(),
         ...(syncing ? {} : { surveyId: surveyTrim === "" ? null : Number(surveyTrim) }),
         ...(canSetOrganization ? { organizationTenantId: form.organizationTenantId || null } : {}),
-        // Al cambiar de organización el cliente anterior deja de valer: lo quita el servidor.
-        ...(orgChanged ? {} : { clientOrganizationId: form.clientOrganizationId || null }),
+        clientOrganizationId: form.clientOrganizationId || null,
         sample: form.sample,
         fieldClosed: form.fieldClosed,
         enabled: form.enabled,
@@ -460,22 +459,14 @@ export function Proyecto() {
               void save();
             }}
           >
-            {requiredMarks && <SyncBanner settings={settings} onLink={() => setLinkOpen(true)} />}
+            {requiredMarks && <SyncBanner settings={settings} />}
 
             {/* 1. Proyecto */}
             <Section
               icon={<Building2 className="h-4 w-4" />}
-              title="1. Datos básicos"
-              description="Cómo se llama el proyecto, para qué cliente es y a qué organización pertenece."
+              title="1. Organización, cliente y proyecto"
+              description={copy("A qué organización pertenece, para qué cliente es y con qué proyecto de Survey se sincroniza.", "A qué organización pertenece y para qué cliente es.")}
             >
-              <Item label="Nombre del proyecto" required={requiredMarks} help={copy("Es el nombre con el que se ve el proyecto en Survey y en sus liquidaciones. Ejemplo: «Porkcolombia | Frescas».", "Es el nombre con el que se identifica el proyecto. Ejemplo: «Porkcolombia | Frescas».")}>
-                <input className={inputClass} value={form.name} maxLength={120} onChange={(e) => set("name", e.target.value)} />
-              </Item>
-
-              <Item label="Descripción" help={copy("Explica de qué trata el estudio. Survey la muestra en la ficha del proyecto. Admite HTML.", "Explica de qué trata el estudio. Admite HTML.")}>
-                <HtmlEditor value={form.description} onChange={(v) => set("description", v)} rows={4} placeholder="<p>Estudio de percepción de carne de cerdo fresca…</p>" />
-              </Item>
-
               <Item
                 label="Organización"
                 help={
@@ -487,7 +478,8 @@ export function Proyecto() {
                 {canSetOrganization ? (
                   <TenantSearchSelect
                     value={form.organizationTenantId}
-                    onChange={(id) => set("organizationTenantId", id)}
+                    // El cliente anterior era de otra organización: se vuelve a elegir.
+                    onChange={(id) => setForm((f) => (f ? { ...f, organizationTenantId: id, clientOrganizationId: id === (settings.organizationTenantId ?? "") ? settings.clientOrganizationId ?? "" : "" } : f))}
                     excludeId={tenantId}
                     organizationsOnly
                     emptyLabel="Sin organización"
@@ -501,20 +493,27 @@ export function Proyecto() {
                 label="Cliente"
                 required={requiredMarks}
                 help={
-                  orgChanged
-                    ? "Cambiaste la organización: guarda primero para ver sus clientes."
-                    : !settings.organizationTenantId
+                  !clientsOrgId
                       ? "Asigna primero una organización: los clientes son sus empresas de tipo «Cliente»."
                       : clients.length === 0
-                        ? `«${settings.organizationName}» aún no tiene clientes. Créalos en su módulo Empresas con el tipo «Cliente».`
+                        ? `${orgChanged ? "La organización elegida" : `«${settings.organizationName}»`} aún no tiene clientes. Créalos en su módulo Empresas con el tipo «Cliente».`
                         : "La empresa que contrató el estudio. Si no aparece, créala en Empresas de la organización con el tipo «Cliente»."
                 }
               >
-                <div className={orgChanged || !settings.organizationTenantId ? "pointer-events-none opacity-50" : undefined}>
+                <div className={!clientsOrgId ? "pointer-events-none opacity-50" : undefined}>
                   <DropdownSelect value={form.clientOrganizationId} onChange={(v) => set("clientOrganizationId", v)} options={clientOptions} />
                 </div>
               </Item>
 
+              {requiredMarks && (syncing || settings.surveyId != null) ? (
+                <SurveyProjectField
+                  tenantId={tenantId!}
+                  settings={settings}
+                  client={clients.find((c) => c.id === form.clientOrganizationId) ?? null}
+                  dirty={dirty}
+                  onLinked={load}
+                />
+              ) : (
               <Item
                 label={copy("Id del proyecto en Survey", "Id de referencia")}
                 help={
@@ -527,6 +526,18 @@ export function Proyecto() {
                 error={!surveyValid ? "Debe ser un número entero positivo." : null}
               >
                 <input className={inputClass} inputMode="numeric" value={form.surveyId} disabled={syncing} placeholder={syncing ? "Se asigna solo" : "Opcional"} onChange={(e) => set("surveyId", e.target.value)} />
+              </Item>
+              )}
+            </Section>
+
+            {/* 2. Ficha */}
+            <Section icon={<FileText className="h-4 w-4" />} title="2. Ficha del proyecto" description="Nombre, descripción y si el proyecto está habilitado.">
+              <Item label="Nombre del proyecto" required={requiredMarks} help={copy("Es el nombre con el que se ve el proyecto en Survey y en sus liquidaciones. Ejemplo: «Porkcolombia | Frescas».", "Es el nombre con el que se identifica el proyecto. Ejemplo: «Porkcolombia | Frescas».")}>
+                <input className={inputClass} value={form.name} maxLength={120} onChange={(e) => set("name", e.target.value)} />
+              </Item>
+
+              <Item label="Descripción" help={copy("Explica de qué trata el estudio. Survey la muestra en la ficha del proyecto. Admite HTML.", "Explica de qué trata el estudio. Admite HTML.")}>
+                <HtmlEditor value={form.description} onChange={(v) => set("description", v)} rows={4} placeholder="<p>Estudio de percepción de carne de cerdo fresca…</p>" />
               </Item>
 
               <Switch
@@ -541,10 +552,10 @@ export function Proyecto() {
               />
             </Section>
 
-            {/* 2. Muestra */}
+            {/* 3. Muestra */}
             <Section
               icon={<Target className="h-4 w-4" />}
-              title="2. Muestra y trabajo de campo"
+              title="3. Muestra y trabajo de campo"
               description="Cuántas encuestas hay que hacer y si el campo sigue abierto."
             >
               <div className={`grid grid-cols-1 gap-4 ${requiredMarks ? "sm:grid-cols-2" : ""}`}>
@@ -577,7 +588,7 @@ export function Proyecto() {
             {/* 3. Coordinación */}
             <Section
               icon={<Users className="h-4 w-4" />}
-              title="3. Coordinación"
+              title="4. Coordinación"
               description="Si el proyecto paga a coordinadores por dirigir a un grupo de encuestadores."
             >
               <Segmented<Coordination>
@@ -610,7 +621,7 @@ export function Proyecto() {
             {/* 4. Precios */}
             <Section
               icon={<Wallet className="h-4 w-4" />}
-              title="4. Precios y bonos"
+              title="5. Precios y bonos"
               description={copy(
                 "Texto informativo que Survey muestra al encuestador en el anexo del contrato y en el contrato firmado (PDF). No se usa para calcular pagos.",
                 "Texto informativo sobre lo que se paga a los encuestadores según su forma de trabajo. No se usa para calcular pagos.",
@@ -630,7 +641,7 @@ export function Proyecto() {
             {/* 5. Contratos */}
             <Section
               icon={<FileSignature className="h-4 w-4" />}
-              title="5. Contratos y correo de bienvenida"
+              title="6. Contratos y correo de bienvenida"
               description={copy(
                 "Los textos que Survey usa para contratar a cada persona según su rol. Están en HTML: usa «Ver cómo queda» para revisarlos antes de guardar.",
                 "Los textos para contratar a cada persona según su rol. Están en HTML: usa «Ver cómo queda» para revisarlos antes de guardar.",
@@ -663,7 +674,7 @@ export function Proyecto() {
             {/* 6. Drive */}
             <Section
               icon={<FileSpreadsheet className="h-4 w-4" />}
-              title="6. Hoja de Google Drive"
+              title="7. Hoja de Google Drive"
               description={copy("La hoja de cálculo donde se reciben las respuestas del estudio. Survey la lee para revisar cuestionarios y generar liquidaciones.", "La hoja de cálculo donde se reciben las respuestas del estudio.")}
             >
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -693,7 +704,7 @@ export function Proyecto() {
             {/* 7. WhatsApp */}
             <Section
               icon={<MessageCircle className="h-4 w-4" />}
-              title="7. WhatsApp del proyecto"
+              title="8. WhatsApp del proyecto"
               description={copy("El número de WhatsApp asociado al proyecto en Survey. Es opcional: si lo dejas vacío, se borra también el país.", "El número de WhatsApp del proyecto. Es opcional: si lo dejas vacío, se borra también el país.")}
             >
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -727,16 +738,6 @@ export function Proyecto() {
           </form>
         )}
       </div>
-      {linkOpen && tenantId && (
-        <LinkSurveyModal
-          tenantId={tenantId}
-          onClose={() => setLinkOpen(false)}
-          onLinked={(p) => {
-            load(p);
-            setLinkOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 }
@@ -747,34 +748,55 @@ const SURVEY_STATUS: Record<number, { label: string; className: string }> = {
   2: { label: "Sin segmentos", className: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" },
 };
 
-/** Elige un proyecto existente de Survey y lo vincula; sus datos reemplazan los del formulario. */
-function LinkSurveyModal({ tenantId, onClose, onLinked }: { tenantId: string; onClose: () => void; onLinked: (p: ProjectSettings) => void }) {
+/**
+ * Proyecto de Survey con el que se sincroniza la cuenta: si ya está vinculado se muestra; si no, se elige de la lista
+ * (los del cliente elegido, sin los vinculados a otra cuenta) y se vincula. Sus datos reemplazan los del formulario.
+ */
+function SurveyProjectField({
+  tenantId,
+  settings,
+  client,
+  dirty,
+  onLinked,
+}: {
+  tenantId: string;
+  settings: ProjectSettings;
+  client: ProjectClientOption | null;
+  dirty: boolean;
+  onLinked: (p: ProjectSettings) => void;
+}) {
   const [items, setItems] = useState<SurveyProjectOption[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [onlyAvailable, setOnlyAvailable] = useState(true);
   const [selected, setSelected] = useState<SurveyProjectOption | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const [linking, setLinking] = useState(false);
+  const linked = settings.surveyId != null;
 
   useEffect(() => {
+    if (linked) return;
     reclutamientoApi
       .getSurveyProjects(tenantId)
       .then(setItems)
       .catch((e) => setLoadError(apiError(e, "No se pudo consultar Survey")));
-  }, [tenantId]);
+  }, [tenantId, linked]);
 
-  const isTaken = useCallback((it: SurveyProjectOption) => !!it.linkedTenantId && it.linkedTenantId !== tenantId, [tenantId]);
-  const availableCount = (items ?? []).filter((it) => !isTaken(it)).length;
+  // Del cliente elegido (si ya está en Survey) y que no estén vinculados a otra cuenta; los más recientes primero.
+  const options = useMemo(() => {
+    const free = (items ?? []).filter((it) => !it.linkedTenantId || it.linkedTenantId === tenantId);
+    const ofClient = client?.surveyId ? free.filter((it) => it.clienteId === client.surveyId) : free;
+    return ofClient.sort((a, b) => b.id - a.id);
+  }, [items, client, tenantId]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (items ?? [])
-      .filter((it) => !onlyAvailable || !isTaken(it))
-      .filter((it) => !q || it.nombre.toLowerCase().includes(q) || String(it.id) === q.replace("#", "") || (it.cliente ?? "").toLowerCase().includes(q))
-      // Primero los que se pueden elegir; dentro, los más recientes.
-      .sort((a, b) => Number(isTaken(a)) - Number(isTaken(b)) || b.id - a.id);
-  }, [items, query, onlyAvailable, isTaken]);
+  if (linked) {
+    return (
+      <Item label="Proyecto de Survey" help="Vinculado: lo que guardes aquí se copia a ese proyecto de Survey y lo que cambien allá aparece aquí.">
+        <p className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-foreground">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+          <span className="min-w-0 truncate">{settings.name || "Proyecto"}</span>
+          <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">#{settings.surveyId}</span>
+        </p>
+      </Item>
+    );
+  }
 
   async function link() {
     if (!selected) return;
@@ -782,149 +804,44 @@ function LinkSurveyModal({ tenantId, onClose, onLinked }: { tenantId: string; on
     try {
       onLinked(await reclutamientoApi.linkSurveyProject(tenantId, selected.id));
       toast.success(`Vinculado con «${selected.nombre}»`);
+      setSelected(null);
     } catch (e) {
       toast.error(apiError(e, "No se pudo vincular"));
     } finally {
       setLinking(false);
-      setConfirming(false);
     }
   }
 
+  const help = loadError
+    ? `${loadError}. Revisa que Survey esté en línea y recarga la página.`
+    : !items
+      ? "Consultando los proyectos de Survey…"
+      : client?.surveyId
+        ? `${options.length} proyecto(s) de «${client.name}» en Survey sin vincular a otra cuenta. Si es un proyecto nuevo, déjalo sin elegir y guarda: se creará en Survey.`
+        : "Elige el cliente para ver solo sus proyectos. Si es un proyecto nuevo, déjalo sin elegir y guarda: se creará en Survey.";
+
   return (
     <>
-      <ModalShell title="Vincular con un proyecto de Survey" onClose={onClose} busy={linking} wide>
-        <div className="space-y-4 p-5">
-          <ol className="grid gap-2 sm:grid-cols-3">
-            {[
-              ["1", "Busca el proyecto", "Por nombre, cliente o número (#58)."],
-              ["2", "Selecciónalo", "Revisa que sea el de esta cuenta."],
-              ["3", "Vincula", "Sus datos reemplazan los de aquí y desde entonces ambos se mantienen iguales."],
-            ].map(([n, title, text]) => (
-              <li key={n} className="flex gap-2 rounded-lg border border-border bg-muted/40 p-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[10px] font-semibold text-white">{n}</span>
-                <span>
-                  <span className="block text-xs font-medium text-foreground">{title}</span>
-                  <span className="block text-[11px] leading-snug text-muted-foreground">{text}</span>
-                </span>
-              </li>
-            ))}
-          </ol>
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                className={`${inputClass} pl-8`}
-                placeholder="Buscar por nombre, cliente o #id"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                autoFocus
-              />
-            </div>
-            <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} />
-              Solo disponibles
-            </label>
-          </div>
-
-          {loadError ? (
-            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>
-                {loadError}. Revisa que Survey esté en línea y vuelve a abrir esta ventana.
-              </span>
-            </div>
-          ) : !items ? (
-            <Spinner />
-          ) : (
-            <>
-              <p className="text-[11px] text-muted-foreground">
-                {items.length} proyecto(s) en Survey · {availableCount} disponible(s) para vincular
-                {filtered.length !== (onlyAvailable ? availableCount : items.length) ? ` · ${filtered.length} coinciden con la búsqueda` : ""}
-              </p>
-              <ul className="max-h-[22rem] space-y-2 overflow-y-auto pr-1" role="listbox" aria-label="Proyectos de Survey">
-                {filtered.length === 0 && (
-                  <li className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                    {query ? "Ningún proyecto coincide con la búsqueda. Prueba con otra palabra o con el número del proyecto." : "No hay proyectos disponibles para vincular."}
-                    {onlyAvailable && items.length > availableCount && (
-                      <button type="button" className="mt-2 block w-full text-brand-600 hover:underline" onClick={() => setOnlyAvailable(false)}>
-                        Mostrar también los ya vinculados
-                      </button>
-                    )}
-                  </li>
-                )}
-                {filtered.map((it) => {
-                  const taken = isTaken(it);
-                  const active = selected?.id === it.id;
-                  const status = SURVEY_STATUS[it.estado] ?? SURVEY_STATUS[1];
-                  return (
-                    <li key={it.id}>
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        disabled={taken}
-                        onClick={() => setSelected(it)}
-                        className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                          active ? "border-brand-600 bg-brand-50 ring-1 ring-brand-600 dark:bg-brand-700/25" : "border-border hover:bg-muted"
-                        }`}
-                      >
-                        <span
-                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${active ? "border-brand-600 bg-brand-600" : "border-border"}`}
-                          aria-hidden
-                        >
-                          {active && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-2">
-                            <span className="truncate text-sm font-medium text-foreground">{it.nombre}</span>
-                            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{it.id}</span>
-                          </span>
-                          <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                            <Building2 className="h-3 w-3" />
-                            <span className="truncate">{it.cliente ?? "Sin cliente"}</span>
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 flex-col items-end gap-1">
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${status.className}`}>{status.label}</span>
-                          {taken && <span className="text-[10px] text-muted-foreground">Ya vinculado a {it.linkedTenantName}</span>}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-3 border-t border-border px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-[11px] text-muted-foreground">
-            {selected ? (
-              <>
-                Seleccionado: <span className="font-medium text-foreground">{selected.nombre}</span> (#{selected.id})
-              </>
-            ) : (
-              "Selecciona un proyecto de la lista."
-            )}
-          </p>
-          <div className="flex justify-end gap-2">
-            <button type="button" className={secondaryButton} onClick={onClose} disabled={linking}>
-              Cancelar
-            </button>
-            <button type="button" className={primaryButton} disabled={!selected || linking} onClick={() => setConfirming(true)}>
-              <Link2 className="h-3.5 w-3.5" />
-              Vincular proyecto
-            </button>
-          </div>
-        </div>
-      </ModalShell>
+      <Item label="Proyecto de Survey" help={help}>
+        <DropdownSelect
+          value=""
+          searchable
+          onChange={(v) => setSelected(options.find((it) => String(it.id) === v) ?? null)}
+          options={[
+            { value: "", label: items ? "Proyecto nuevo (se crea en Survey al guardar)" : "Cargando…" },
+            ...options.map((it) => ({
+              value: String(it.id),
+              label: `#${it.id} · ${it.nombre}${client?.surveyId ? "" : it.cliente ? ` · ${it.cliente}` : ""}${(SURVEY_STATUS[it.estado] ?? SURVEY_STATUS[1]).label !== "Habilitado" ? ` (${(SURVEY_STATUS[it.estado] ?? SURVEY_STATUS[1]).label.toLowerCase()})` : ""}`,
+            })),
+          ]}
+        />
+      </Item>
       <ConfirmModal
-        open={confirming}
-        onClose={() => setConfirming(false)}
+        open={!!selected}
+        onClose={() => !linking && setSelected(null)}
         onConfirm={link}
         title="¿Vincular con este proyecto de Survey?"
-        description={`Los datos de «${selected?.nombre ?? ""}» (#${selected?.id ?? ""}) reemplazarán los de este proyecto en Smarter: nombre, cliente, muestra, contratos, precios, bonos, Drive y WhatsApp. Lo que tengas sin guardar en el formulario se perderá. Desde ese momento ambos proyectos se mantienen sincronizados.`}
+        description={`Los datos de «${selected?.nombre ?? ""}» (#${selected?.id ?? ""}) reemplazarán los de este proyecto en Smarter: nombre, cliente, muestra, contratos, precios, bonos, Drive y WhatsApp.${dirty ? " Lo que tienes sin guardar en el formulario se perderá." : ""} Desde ese momento ambos proyectos se mantienen sincronizados.`}
         confirmLabel="Sí, vincular"
         variant="warning"
         loading={linking}

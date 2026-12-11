@@ -252,15 +252,18 @@ export class ProjectService {
   }
 
   /** Clientes (empresas `client`) de la organización del proyecto, para elegir el cliente. */
-  async clients(tenantId: string): Promise<{ id: string; name: string; inSurvey: boolean }[]> {
-    const project = await this.repo.findOne({ where: { tenantId } });
-    if (!project?.organizationTenantId) return [];
+  async clients(tenantId: string, organizationTenantId?: string): Promise<{ id: string; name: string; inSurvey: boolean; surveyId: number | null }[]> {
+    // Un superadmin que acaba de elegir otra organización ve sus clientes sin guardar antes.
+    const orgId = organizationTenantId
+      ? await this.resolveOrganization(tenantId, organizationTenantId)
+      : (await this.repo.findOne({ where: { tenantId } }))?.organizationTenantId;
+    if (!orgId) return [];
     const rows = await this.orgs.find({
-      where: { tenantId: project.organizationTenantId, type: 'client', deletedAt: IsNull() },
+      where: { tenantId: orgId, type: 'client', deletedAt: IsNull() },
       order: { name: 'ASC' },
       take: 2000,
     });
-    return rows.map((o) => ({ id: o.id, name: o.name, inSurvey: o.surveyId != null }));
+    return rows.map((o) => ({ id: o.id, name: o.name, inSurvey: o.surveyId != null, surveyId: o.surveyId ?? null }));
   }
 
   /** Trae ahora de Survey los encuestadores y el estado de los contratos del proyecto vinculado. */

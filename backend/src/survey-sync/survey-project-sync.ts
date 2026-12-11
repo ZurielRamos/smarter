@@ -21,6 +21,8 @@ export interface SurveyProjectListItem {
   id: number;
   nombre: string;
   cliente: string | null;
+  /** Id del cliente en Survey (para filtrar por el cliente elegido). */
+  clienteId: number | null;
   estado: number;
   linkedTenantId: string | null;
   linkedTenantName: string | null;
@@ -238,6 +240,7 @@ export class SurveyProjectSync {
         id: Number(it.id),
         nombre: String(it.nombre ?? ''),
         cliente: it.cliente ?? null,
+        clienteId: it.cliente_id != null && Number(it.cliente_id) > 0 ? Number(it.cliente_id) : null,
         estado: Number(it.estado),
         linkedTenantId: l?.tenant_id ?? null,
         linkedTenantName: l?.name ?? null,

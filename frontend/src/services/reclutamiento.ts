@@ -53,12 +53,15 @@ export interface ProjectClientOption {
   id: string;
   name: string;
   inSurvey: boolean;
+  /** Id del cliente en Survey (null si aún no está allá). */
+  surveyId?: number | null;
 }
 
 export interface SurveyProjectOption {
   id: number;
   nombre: string;
   cliente: string | null;
+  clienteId?: number | null;
   estado: number;
   linkedTenantId: string | null;
   linkedTenantName: string | null;
@@ -467,8 +470,8 @@ export const reclutamientoApi = {
   getProject: async (tenantId: string) => (await api.get<ProjectSettings>(`/reclutamiento/${tenantId}/project`)).data,
   saveProject: async (tenantId: string, input: ProjectSettingsInput) =>
     (await api.put<ProjectSettings>(`/reclutamiento/${tenantId}/project`, input)).data,
-  getProjectClients: async (tenantId: string) =>
-    (await api.get<ProjectClientOption[]>(`/reclutamiento/${tenantId}/project/clients`)).data,
+  getProjectClients: async (tenantId: string, organizationTenantId?: string) =>
+    (await api.get<ProjectClientOption[]>(`/reclutamiento/${tenantId}/project/clients`, { params: organizationTenantId ? { organizationTenantId } : {} })).data,
   /** Pestañas de una hoja de Google (las lee Survey). Sin sheetId: la hoja que ya usan los proyectos de Survey. */
   getSheetTabs: async (tenantId: string, sheetId?: string) =>
     (await api.get<SheetTabs>(`/reclutamiento/${tenantId}/project/sheet-tabs`, { params: sheetId ? { sheetId } : {} })).data,

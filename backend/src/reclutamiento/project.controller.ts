@@ -43,8 +43,9 @@ export class ProjectController {
 
   /** Clientes de la organización del proyecto, para elegir el cliente. */
   @Get('clients')
-  clients(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
-    return this.project.clients(tenantId);
+  clients(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Query('organizationTenantId') organizationTenantId: string | undefined, @Req() req: any) {
+    // Solo un superadmin puede elegir la organización, así que solo él puede consultar otra distinta de la guardada.
+    return this.project.clients(tenantId, req.user?.isSuperAdmin ? organizationTenantId || undefined : undefined);
   }
 
   /** Proyectos de Survey para vincular (solo si la organización sincroniza). */
