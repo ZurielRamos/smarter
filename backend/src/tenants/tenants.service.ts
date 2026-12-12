@@ -66,6 +66,7 @@ const SYSTEM_FIELDS = [
   })),
 ];
 
+import { ensureProfileFields } from '../reclutamiento/portal-application';
 import { ENSURE_RECRUITMENT_FIELDS_SQL, ENSURE_RECRUITMENT_OPTIONS_SQL, RESPONDENT_STATUS_LABEL, recruitmentFieldsParam } from '../reclutamiento/recruitment-contact-fields';
 @Injectable()
 export class TenantsService implements OnModuleInit {
@@ -243,6 +244,12 @@ export class TenantsService implements OnModuleInit {
     if (iconPath) tenant.iconPath = iconPath;
     const saved = await this.tenantRepo.save(tenant);
     if (saved.features?.reclutamiento) await this.ensureRecruitmentFields(saved.id);
+    // Perfil del encuestador: al marcar una organización Research llega a ella y a sus cuentas reclutadoras.
+    if (saved.isOrganization || saved.features?.reclutamiento) {
+      await ensureProfileFields(this.customFieldRepo, saved.isOrganization ? null : saved.id).catch((err) =>
+        this.logger.warn(`No se pudieron crear los campos del perfil del encuestador: ${(err as Error)?.message || err}`),
+      );
+    }
     return saved;
   }
 

@@ -1,4 +1,5 @@
 import type { FaqItem, LandingConfig } from '../landing';
+import type { PortalInfo } from '../portal';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, Index } from 'typeorm';
 
 /**
@@ -144,6 +145,9 @@ export class RecruitmentProject {
   /** Landing del proyecto; nula hasta que se guarda por primera vez (se usan los valores por defecto). */
   @Column({ type: 'jsonb', nullable: true })
   landing: LandingConfig | null;
+  /** Ficha pública del estudio para el portal de estudios (solo en Smarter; no va a Survey). */
+  @Column({ type: 'jsonb', nullable: true })
+  portal: PortalInfo | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

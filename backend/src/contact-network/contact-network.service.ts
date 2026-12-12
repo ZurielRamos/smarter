@@ -6,6 +6,7 @@ import { returnedRows } from '../survey-sync/pg-returning';
 import { RecordsService } from '../records/records.service';
 import { CONTRACT_TYPE_LABELS, MEMBER_STATUS_LABELS, RECRUITMENT_FIELDS } from '../reclutamiento/recruitment-contact-fields';
 import { NOT_RESPONDENT_SQL, RESPONDENT_FLAG } from '../reclutamiento/validation/validation.constants';
+import { ensureProfileFields, profileSubset, PROFILE_SUBSET_SQL } from '../reclutamiento/portal-application';
 
 /** Campos de la persona que se comparten entre la base central y las cuentas proyecto. */
 export const PERSONAL_FIELDS = [
@@ -147,6 +148,14 @@ export class ContactNetworkService implements OnModuleInit {
       this.logger.error(`No se pudo instalar el trigger de la red de contactos: ${(err as Error)?.message || err}`);
     }
     try {
+      // Perfil del encuestador (respuestas del registro del portal) en las organizaciones Research y sus cuentas reclutadoras.
+      await ensureProfileFields(this.ds);
+      const n = await this.refreshProfiles();
+      if (n) this.logger.log(`Perfil del encuestador al día en ${n} contactos de cuentas reclutadoras`);
+    } catch (err) {
+      this.logger.error(`No se pudieron crear los campos del perfil del encuestador: ${(err as Error)?.message || err}`);
+    }
+    try {
       await this.ensureContractFields();
       const n = await this.refreshContractFields();
       if (n) this.logger.log(`Campos de contrato firmado al día en ${n} personas`);
@@ -245,7 +254,8 @@ export class ContactNetworkService implements OnModuleInit {
         -- Encuestados de la validación telefónica: no son personas de la red.
         IF coalesce(NEW.custom_data ->> '${RESPONDENT_FLAG}', '') = 'true' THEN RETURN NEW; END IF;
         IF TG_OP = 'UPDATE' AND NOT (${changed} OR NEW.master_record_id IS DISTINCT FROM OLD.master_record_id OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at
-             OR (NEW.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}') IS DISTINCT FROM (OLD.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}')) THEN
+             OR (NEW.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}') IS DISTINCT FROM (OLD.custom_data ->> '${RECRUITMENT_FIELDS.surveyUserId}')
+             OR ${PROFILE_SUBSET_SQL('NEW.custom_data')} IS DISTINCT FROM ${PROFILE_SUBSET_SQL('OLD.custom_data')}) THEN
           RETURN NEW;
         END IF;
         IF NEW.document_number IS NULL AND NEW.master_record_id IS NULL AND coalesce(NEW.phone, '') = '' AND coalesce(NEW.email, '') = ''
@@ -705,6 +715,7 @@ export class ContactNetworkService implements OnModuleInit {
       if (v === null || v === undefined || v === '') continue;
       if (String(v) !== String(target[f] ?? '')) changes[f] = v;
     }
+    await this.copyProfile(from, target);
     if (!Object.keys(changes).length) return;
     try {
       await this.write(this.ds.manager, toId, changes);
@@ -715,6 +726,41 @@ export class ContactNetworkService implements OnModuleInit {
       if (Object.keys(rest).length) await this.write(this.ds.manager, toId, rest);
       this.logger.warn(`Contacto ${toId}: no se copió el teléfono ${changes.phone}, ya es de otro contacto de esa cuenta`);
     }
+  }
+
+  /**
+   * Respuestas del perfil del encuestador (claves «reg_» de custom_data, del registro del portal): se copian igual
+   * que los datos personales, en ambos sentidos. Las vacías no borran.
+   */
+  private async copyProfile(from: RecordRow, target: RecordRow) {
+    const source = profileSubset((from as any).custom_data);
+    const current = (target as any).custom_data ?? {};
+    const changes = Object.fromEntries(Object.entries(source).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v)));
+    if (!Object.keys(changes).length) return;
+    await this.ds.transaction(async (tx) => {
+      await tx.query(`SET LOCAL smarter.contact_sync = 'on'`);
+      await tx.query(`UPDATE clients SET custom_data = coalesce(custom_data, '{}'::jsonb) || $2::jsonb, updated_at = now() WHERE id = $1`, [target.id, JSON.stringify(changes)]);
+    });
+  }
+
+  /**
+   * Pone al día el perfil del encuestador en todos los contactos locales con el de su persona central (una pasada;
+   * al arrancar y una vez al día). Lo que el contacto ya tenga y la central no, se conserva.
+   */
+  async refreshProfiles(): Promise<number> {
+    return this.ds.transaction(async (em) => {
+      await em.query(`SET LOCAL smarter.contact_sync = 'on'`);
+      const rows = returnedRows(
+        await em.query(
+          `UPDATE clients l SET custom_data = coalesce(l.custom_data, '{}'::jsonb) || p.obj, updated_at = now()
+             FROM clients m, LATERAL (SELECT ${PROFILE_SUBSET_SQL('m.custom_data')} AS obj) p
+            WHERE l.master_record_id = m.id AND l.deleted_at IS NULL AND m.deleted_at IS NULL AND l.id <> m.id
+              AND p.obj IS NOT NULL AND NOT (coalesce(l.custom_data, '{}'::jsonb) @> p.obj)
+          RETURNING l.id`,
+        ),
+      );
+      return rows.length;
+    });
   }
 
   /** UPDATE sin volver a encolar (marca la sesión para el trigger). */
@@ -885,6 +931,11 @@ export class ContactNetworkService implements OnModuleInit {
           if (fill.length) {
             await em.query(`UPDATE clients SET ${fill.map((f, i) => `${f} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1`, [l.recordId, ...fill.map((f) => master[f] ?? null)]);
           }
+          // El perfil del encuestador completa lo que el contacto no tenga.
+          const profile = profileSubset((master as any).custom_data);
+          if (Object.keys(profile).length) {
+            await em.query(`UPDATE clients SET custom_data = $2::jsonb || coalesce(custom_data, '{}'::jsonb), updated_at = now() WHERE id = $1`, [l.recordId, JSON.stringify(profile)]);
+          }
         }
         await em.query(`UPDATE project_members SET project_record_id = $2, updated_at = now() WHERE id = $1`, [l.memberId, l.recordId]);
       }
@@ -898,10 +949,12 @@ export class ContactNetworkService implements OnModuleInit {
           const start = values.length;
           for (const c of cols) values.push(c === 'phone' ? phone : c === 'country_code' ? (phone ? master.country_code : null) : (master[c] ?? null));
           values.push(master.id);
-          tuples.push(`($1, ${cols.map((_, i) => `$${start + i + 1}`).join(', ')}, $${start + cols.length + 1}::uuid, 'lead', 'manual', 'Red de contactos')`);
+          const profile = profileSubset((master as any).custom_data);
+          values.push(Object.keys(profile).length ? JSON.stringify(profile) : null);
+          tuples.push(`($1, ${cols.map((_, i) => `$${start + i + 1}`).join(', ')}, $${start + cols.length + 1}::uuid, $${start + cols.length + 2}::jsonb, 'lead', 'manual', 'Red de contactos')`);
         }
         const ids: { id: string }[] = await em.query(
-          `INSERT INTO clients (tenant_id, ${cols.join(', ')}, master_record_id, status, channel_source, source) VALUES ${tuples.join(', ')} RETURNING id`,
+          `INSERT INTO clients (tenant_id, ${cols.join(', ')}, master_record_id, custom_data, status, channel_source, source) VALUES ${tuples.join(', ')} RETURNING id`,
           values,
         );
         for (let i = 0; i < toCreate.length; i++) {
@@ -957,7 +1010,8 @@ export class ContactNetworkService implements OnModuleInit {
   async dailyMaintenance(): Promise<{ materialized: number; refreshed: number }> {
     let materialized = 0;
     for (const tenantId of await this.activeLinkedProjects()) materialized += await this.materializeProject(tenantId);
-    const refreshed = await this.refreshInactiveProjects();
+    await ensureProfileFields(this.ds);
+    const refreshed = (await this.refreshInactiveProjects()) + (await this.refreshProfiles());
     // Por si alguien editó a mano los campos de contrato: vuelven a lo que dicen las membresías.
     await this.refreshContractFields();
     await this.refreshMemberFields();

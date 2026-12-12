@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   Info,
+  Megaphone,
   Loader2,
   RefreshCw,
   Save,
@@ -16,9 +17,11 @@ import { TenantSearchSelect } from "@/components/TenantSearchSelect";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Spinner, inputClass, primaryButton } from "@/components/FormKit";
 import { DropdownSelect } from "@/components/ui/dropdown-select";
+import { NumberField } from "@/components/ui/number-field";
 import { SheetTabPicker } from "./SheetTabPicker";
 import {
   reclutamientoApi,
+  type PortalInfo,
   type ProjectClientOption,
   type ProjectSettings,
   type ProjectSettingsInput,
@@ -56,8 +59,9 @@ interface Form {
   sheetIndex: string;
   whatsappCountry: string;
   whatsappNumber: string;
+  /** Ficha pública del estudio; las listas se editan una por línea. */
+  portal: Omit<PortalInfo, "tasks" | "requirements"> & { tasks: string; requirements: string };
 }
-
 const toForm = (p: ProjectSettings): Form => ({
   name: p.name,
   description: p.description,
@@ -82,7 +86,21 @@ const toForm = (p: ProjectSettings): Form => ({
   sheetIndex: p.sheetIndex,
   whatsappCountry: p.whatsappCountry ?? "",
   whatsappNumber: p.whatsappNumber,
+  portal: { ...p.portal, tasks: p.portal.tasks.join("\n"), requirements: p.portal.requirements.join("\n") },
 });
+const lines = (v: string) => v.split("\n").map((x) => x.trim()).filter(Boolean);
+const PORTAL_STATUS_OPTIONS = [
+  { value: "abierto", label: "Abierto (recibe postulaciones)" },
+  { value: "proximamente", label: "Próximamente" },
+  { value: "cerrado", label: "Cerrado" },
+];
+const MODALITY_OPTIONS = [
+  { value: "", label: "Elige la modalidad" },
+  { value: "presencial", label: "Presencial" },
+  { value: "telefonica", label: "Telefónica" },
+  { value: "virtual", label: "Virtual" },
+  { value: "mixta", label: "Mixta" },
+];
 
 const apiError = (e: any, fallback: string) => {
   const msg = e?.response?.data?.message;
@@ -287,7 +305,8 @@ export function Proyecto() {
   const surveyValid = syncing || surveyTrim === "" || (/^\d+$/.test(surveyTrim) && Number(surveyTrim) <= MAX_SURVEY_ID);
 
   const dirty = !!settings && !!form && JSON.stringify(toForm(settings)) !== JSON.stringify(form);
-  const canSave = dirty && surveyValid && !saving;
+  const portalDatesOk = !form?.portal.startDate || !form.portal.endDate || form.portal.endDate >= form.portal.startDate;
+  const canSave = dirty && surveyValid && portalDatesOk && !saving;
 
   const clientOptions = useMemo(() => {
     const opts = [
@@ -303,6 +322,7 @@ export function Proyecto() {
 
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => (f ? { ...f, [key]: value } : f));
+  const setPortal = (patch: Partial<Form["portal"]>) => setForm((f) => (f ? { ...f, portal: { ...f.portal, ...patch } } : f));
 
   async function save() {
     if (!tenantId || !form || !canSave) return;
@@ -315,6 +335,7 @@ export function Proyecto() {
         clientOrganizationId: form.clientOrganizationId || null,
         driveId: driveIdFrom(form.driveId.trim()),
         sheetIndex: form.sheetIndex,
+        portal: { ...form.portal, tasks: lines(form.portal.tasks), requirements: lines(form.portal.requirements) },
       };
       load(await reclutamientoApi.saveProject(tenantId, input));
       toast.success(syncing ? "Proyecto guardado. Se enviará a Survey en unos segundos." : "Proyecto guardado");
@@ -447,6 +468,67 @@ export function Proyecto() {
             </Section>
 
 
+            {/* 3. Ficha del estudio */}
+            <Section
+              icon={<Megaphone className="h-4 w-4" />}
+              title="3. Ficha del estudio"
+              description="Lo que verán los encuestadores en el portal de estudios antes de postularse. Las ciudades se toman de los segmentos del proyecto."
+            >
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
+                <span>
+                  <span className="block text-sm font-medium text-foreground">Publicar en el portal de estudios</span>
+                  <span className="block text-[11px] text-muted-foreground">Sin publicar, la ficha se guarda pero no se muestra.</span>
+                </span>
+                <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={form.portal.visible} onChange={(e) => setPortal({ visible: e.target.checked })} />
+              </label>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Item label="Estado de la convocatoria">
+                  <DropdownSelect value={form.portal.status} onChange={(v) => setPortal({ status: v as PortalInfo["status"] })} options={PORTAL_STATUS_OPTIONS} />
+                </Item>
+                <Item label="Sector" help="Aparece como categoría del estudio. Ejemplo: «Consumo masivo».">
+                  <input className={inputClass} maxLength={60} value={form.portal.sector} onChange={(e) => setPortal({ sector: e.target.value })} />
+                </Item>
+              </div>
+              <Item label="Título público" help={`Vacío: se usa el nombre del proyecto («${settings.name || "sin nombre"}»).`}>
+                <input className={inputClass} maxLength={120} value={form.portal.title} placeholder={settings.name} onChange={(e) => setPortal({ title: e.target.value })} />
+              </Item>
+              <Item label="Resumen" help="Una o dos líneas bajo el título.">
+                <textarea className={`${inputClass} min-h-[3.5rem]`} maxLength={300} value={form.portal.summary} onChange={(e) => setPortal({ summary: e.target.value })} />
+              </Item>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <Item label="Modalidad">
+                  <DropdownSelect value={form.portal.modality ?? ""} onChange={(v) => setPortal({ modality: (v || null) as PortalInfo["modality"] })} options={MODALITY_OPTIONS} />
+                </Item>
+                <Item label="Muestra" help="Viene de Survey.">
+                  <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-foreground">{settings.sample != null ? `${settings.sample.toLocaleString("es-CO")} encuestas` : "Sin muestra"}</p>
+                </Item>
+                <Item label="Duración de la encuesta" help="En minutos.">
+                  <NumberField value={form.portal.durationMinutes} onChange={(n) => setPortal({ durationMinutes: n })} min={1} max={600} decimals={0} className={inputClass} placeholder="15" />
+                </Item>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Item label="Inicio">
+                  <input type="date" className={inputClass} value={form.portal.startDate ?? ""} onChange={(e) => setPortal({ startDate: e.target.value || null })} />
+                </Item>
+                <Item label="Cierre" error={form.portal.startDate && form.portal.endDate && form.portal.endDate < form.portal.startDate ? "El cierre no puede ser antes del inicio." : null}>
+                  <input type="date" className={inputClass} value={form.portal.endDate ?? ""} onChange={(e) => setPortal({ endDate: e.target.value || null })} />
+                </Item>
+              </div>
+              <Item label="Sobre el estudio" help="De qué trata el estudio y cómo se hacen las encuestas.">
+                <textarea className={`${inputClass} min-h-[5rem]`} maxLength={4000} value={form.portal.about} onChange={(e) => setPortal({ about: e.target.value })} />
+              </Item>
+              <Item label="Perfil del público objetivo" help="A quién se encuesta. Ejemplo: «Personas de 18 a 65 años, responsables de las compras del hogar».">
+                <textarea className={`${inputClass} min-h-[3.5rem]`} maxLength={2000} value={form.portal.audience} onChange={(e) => setPortal({ audience: e.target.value })} />
+              </Item>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Item label="Qué harás" help="Una tarea por línea (hasta 20).">
+                  <textarea className={`${inputClass} min-h-[6rem]`} value={form.portal.tasks} onChange={(e) => setPortal({ tasks: e.target.value })} placeholder={"Abordar a las personas según la cuota asignada.\nAplicar el cuestionario digital completo."} />
+                </Item>
+                <Item label="Requisitos" help="Un requisito por línea (hasta 20).">
+                  <textarea className={`${inputClass} min-h-[6rem]`} value={form.portal.requirements} onChange={(e) => setPortal({ requirements: e.target.value })} placeholder={"Mayor de 18 años y documento de identidad vigente.\nCelular o tablet con Android o iOS."} />
+                </Item>
+              </div>
+            </Section>
             {/* Barra de guardado */}
             <div className="sticky bottom-0 -mx-5 border-t border-border bg-background/95 px-5 py-3 backdrop-blur">
               <div className="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

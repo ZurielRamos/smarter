@@ -23,7 +23,24 @@ export interface ProjectSurveyFields {
   whatsappNumber: string;
 }
 
+/** Ficha pública del estudio (portal de estudios). La muestra viene de Survey y las ciudades, de los segmentos. */
+export interface PortalInfo {
+  visible: boolean;
+  status: "abierto" | "proximamente" | "cerrado";
+  title: string;
+  summary: string;
+  sector: string;
+  modality: "presencial" | "telefonica" | "virtual" | "mixta" | null;
+  durationMinutes: number | null;
+  startDate: string | null;
+  endDate: string | null;
+  about: string;
+  audience: string;
+  tasks: string[];
+  requirements: string[];
+}
 export interface ProjectSettings extends ProjectSurveyFields {
+  portal: PortalInfo;
   name: string;
   description: string;
   surveyId: number | null;
@@ -47,6 +64,7 @@ export interface ProjectSettingsInput extends Partial<ProjectSurveyFields> {
   surveyId?: number | null;
   organizationTenantId?: string | null;
   enabled?: boolean;
+  portal?: PortalInfo;
 }
 
 export interface ProjectClientOption {

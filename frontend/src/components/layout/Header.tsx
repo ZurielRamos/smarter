@@ -1,5 +1,5 @@
 import { useParams } from "react-router-dom";
-import { LayoutDashboard, MessagesSquare, Users, ClipboardList, GraduationCap, Workflow, UserCheck, Building2, FolderKanban, Network, type LucideIcon } from "lucide-react";
+import { LayoutDashboard, MessagesSquare, Users, ClipboardList, GraduationCap, Workflow, UserCheck, Building2, FolderKanban, Network, Globe, type LucideIcon } from "lucide-react";
 import { Sidebar, type SidebarItem } from "./Sidebar";
 import { useAuth } from "@/context/AuthContext";
 import { TENANT_MODULES, isModuleEnabled } from "@/config/modules";
@@ -52,7 +52,8 @@ export function Header() {
 
   // Organización: la red de personas (base central) para owner/admin.
   if (currentTenant?.isOrganization && canAdmin) {
-    items.push({ to: `/${slug}/red`, label: "Red de personas", icon: Network });
+    items.push({ to: `/${slug}/red`, label: "Red de personas", icon: Network, end: true });
+    items.push({ to: `/${slug}/red/portal`, label: "Portal", icon: Globe });
   }
   return <Sidebar id="tenant" items={items} />;
 }

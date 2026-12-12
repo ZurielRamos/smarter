@@ -6,7 +6,7 @@ import { useAuth } from "@/context/AuthContext";
 import { api } from "@/services/api";
 import { Field, Spinner, inputClass, primaryButton, secondaryButton } from "@/components/FormKit";
 import { DropdownSelect } from "@/components/ui/dropdown-select";
-import { orgPortalApi, portalError, type OrgPortalConfig } from "@/services/orgPortal";
+import { orgPortalApi, portalError, type OrgPortalConfig, type PortalTemplateKey } from "@/services/orgPortal";
 
 interface InboxOption {
   id: string;
@@ -18,6 +18,16 @@ interface Template {
   name: string;
   language: string;
 }
+/** Procesos de la plataforma que envían WhatsApp. Las variables las llena Smarter según la estructura de la plantilla. */
+const TEMPLATE_PROCESSES: { key: PortalTemplateKey; label: string; hint: string }[] = [
+  { key: "verificationCode", label: "Código de verificación (registro)", hint: "A quien ya trabajó con ustedes, para recuperar sus datos. Plantilla de autenticación: el código en {{1}}." },
+  { key: "loginCode", label: "Código de inicio de sesión", hint: "Para entrar sin contraseña. Plantilla de autenticación: el código en {{1}}." },
+  { key: "accountConfirmation", label: "Confirmación de cuenta", hint: "Al registrarse, con el enlace para crear la contraseña. {{1}} = nombre, {{2}} = enlace, o un botón de URL dinámica que termine en ?token={{1}}." },
+  { key: "passwordReset", label: "Recuperación de contraseña", hint: "Enlace para restablecerla. Mismas variables que la confirmación de cuenta." },
+  { key: "accountActivated", label: "Registro exitoso", hint: "Cuando crea su contraseña y la cuenta queda activa. {{1}} = nombre, {{2}} = enlace a la plataforma." },
+  { key: "profileUpdated", label: "Agradecimiento por actualizar datos", hint: "Cuando alguien que ya tiene cuenta actualiza su registro. {{1}} = nombre, {{2}} = enlace a la plataforma." },
+];
+
 const CHANNELS = [
   { value: "email", label: "Solo correo" },
   { value: "phone", label: "Solo WhatsApp" },
@@ -32,6 +42,7 @@ export function PortalOrganizacion() {
   const [cfg, setCfg] = useState<OrgPortalConfig | null>(null);
   const [inboxes, setInboxes] = useState<InboxOption[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
+  const [waTemplates, setWaTemplates] = useState<Template[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -53,17 +64,35 @@ export function PortalOrganizacion() {
       .then(({ data }) => setTemplates(data))
       .catch(() => setTemplates([]));
   }, [cfg?.whatsappInboxId]);
+  const waInboxId = cfg?.whatsapp?.inboxId;
+  useEffect(() => {
+    if (!waInboxId) {
+      setWaTemplates([]);
+      return;
+    }
+    api
+      .get<Template[]>("/campaigns/whatsapp/templates", { params: { inboxId: waInboxId } })
+      .then(({ data }) => setWaTemplates(data))
+      .catch(() => setWaTemplates([]));
+  }, [waInboxId]);
 
   if (!cfg) return <Spinner />;
   const url = `${window.location.origin}/portal/${cfg.slug}`;
   const set = (patch: Partial<OrgPortalConfig>) => setCfg({ ...cfg, ...patch });
+  // La plantilla del código de registro que se configuraba antes pasa a la lista de procesos.
+  const legacy = cfg.registration;
+  const wa: NonNullable<OrgPortalConfig["whatsapp"]> =
+    cfg.whatsapp ??
+    (legacy?.whatsappInboxId
+      ? { inboxId: legacy.whatsappInboxId, templates: legacy.whatsappTemplateName ? { verificationCode: { name: legacy.whatsappTemplateName, language: legacy.whatsappLanguage ?? "es" } } : {} }
+      : {});
   const usesWhatsApp = cfg.verificationChannel === "phone" || cfg.verificationChannel === "both";
 
   const save = async () => {
     setSaving(true);
     try {
       const { slug: _s, ...rest } = cfg;
-      setCfg(await orgPortalApi.saveConfig(tenantId, rest));
+      setCfg(await orgPortalApi.saveConfig(tenantId, { ...rest, whatsapp: wa }));
       toast.success("Portal guardado");
     } catch (e) {
       toast.error(portalError(e, "No se pudo guardar el portal"));
@@ -169,6 +198,56 @@ export function PortalOrganizacion() {
                   </Field>
                 )}
               </>
+            )}
+          </section>
+          <section className="space-y-3 rounded-xl border border-border bg-card p-4">
+            <div>
+              <p className="text-xs font-medium text-foreground">Plataforma de encuestadores</p>
+              <p className="text-[11px] text-muted-foreground">
+                Donde las personas se registran, crean su contraseña e inician sesión. Los correos de confirmación y de contraseña se envían siempre; el WhatsApp, si eliges su plantilla.
+              </p>
+            </div>
+            <Field label="Dominio de la plataforma" hint="Los enlaces para crear o restablecer la contraseña apuntan a este dominio (…/portal/contrasena?token=…).">
+              <input className={inputClass} maxLength={200} value={cfg.platformUrl ?? ""} placeholder="https://encuestadores.researchctrl.com" onChange={(e) => set({ platformUrl: e.target.value })} />
+              {!cfg.platformUrl?.trim() && (
+                <span className="mt-1 block text-xs text-amber-700">Sin dominio no se pueden enviar los enlaces para crear o restablecer la contraseña.</span>
+              )}
+            </Field>
+            <Field label="Canal de WhatsApp">
+              {inboxes.length ? (
+                <DropdownSelect
+                  value={wa.inboxId ?? ""}
+                  onChange={(v) => set({ whatsapp: { inboxId: v || undefined, templates: {} } })}
+                  options={[{ value: "", label: "Sin WhatsApp (solo correo)" }, ...inboxes.map((i) => ({ value: i.id, label: i.name }))]}
+                />
+              ) : (
+                <span className="block text-xs text-amber-700">La organización no tiene un canal de WhatsApp conectado. Los mensajes saldrán solo por correo y no se podrán enviar códigos.</span>
+              )}
+            </Field>
+            {wa.inboxId && (
+              <div className="space-y-3 border-t border-border pt-3">
+                {TEMPLATE_PROCESSES.map((p) => {
+                  const t = wa.templates?.[p.key];
+                  return (
+                    <Field key={p.key} label={p.label} hint={p.hint}>
+                      <DropdownSelect
+                        value={t ? `${t.name}|${t.language}` : ""}
+                        onChange={(v) => {
+                          const [name, language] = v.split("|");
+                          const templates = { ...wa.templates };
+                          if (name) templates[p.key] = { name, language: language || "es" };
+                          else delete templates[p.key];
+                          set({ whatsapp: { ...wa, templates } });
+                        }}
+                        options={[
+                          { value: "", label: waTemplates.length ? "Sin plantilla (no se envía por WhatsApp)" : "No hay plantillas aprobadas" },
+                          ...waTemplates.map((x) => ({ value: `${x.name}|${x.language}`, label: `${x.name} (${x.language})` })),
+                        ]}
+                      />
+                    </Field>
+                  );
+                })}
+              </div>
             )}
           </section>
         </div>

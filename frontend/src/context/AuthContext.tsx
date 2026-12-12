@@ -107,6 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             slug: tr.tenant.slug,
             iconPath: tr.tenant.iconPath,
             features: tr.tenant.features ?? null,
+            isOrganization: !!tr.tenant.isOrganization,
           },
         })) ?? [],
         pendingInvites: data.pendingInvites?.map((tr: any) => ({

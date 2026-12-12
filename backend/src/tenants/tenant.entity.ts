@@ -87,6 +87,12 @@ export class Tenant {
     whatsappInboxId?: string;
     whatsappTemplateName?: string;
     whatsappLanguage?: string;
+    /** Registro de encuestadores: canal y plantilla de WhatsApp con el código que se envía a quien ya trabajó con la organización. */
+    registration?: { whatsappInboxId?: string; whatsappTemplateName?: string; whatsappLanguage?: string };
+    /** Dominio de la plataforma de encuestadores (origen, sin barra final): los enlaces de contraseña apuntan ahí. */
+    platformUrl?: string;
+    /** Plataforma de encuestadores: canal de WhatsApp y plantilla de cada proceso (ver PORTAL_TEMPLATE_KEYS). */
+    whatsapp?: { inboxId?: string; templates?: Partial<Record<string, { name: string; language: string }>> };
   } | null;
 
   /**

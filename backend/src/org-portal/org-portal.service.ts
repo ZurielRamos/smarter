@@ -6,6 +6,7 @@ import { Tenant } from '../tenants/tenant.entity';
 import { CursosOtpService, type OtpChannel } from '../cursos/cursos-otp.service';
 import { PHONE_TAIL_SQL, phoneKey } from '../contact-network/contact-network.service';
 import { CONTRACT_TYPE_LABELS, MEMBER_STATUS_LABELS } from '../reclutamiento/recruitment-contact-fields';
+import { PORTAL_TEMPLATE_KEYS } from '../reclutamiento/portal-messages';
 
 const TOKEN_PURPOSE = 'org-portal';
 const TOKEN_TTL = '7d';
@@ -105,6 +106,16 @@ export class OrgPortalService {
       whatsappTemplateName: str(raw.whatsappTemplateName, 120),
       whatsappLanguage: str(raw.whatsappLanguage, 10),
     };
+    const reg = raw.registration && typeof raw.registration === 'object' ? (raw.registration as Record<string, unknown>) : null;
+    if (reg) {
+      const registration = { whatsappInboxId: str(reg.whatsappInboxId, 36), whatsappTemplateName: str(reg.whatsappTemplateName, 120), whatsappLanguage: str(reg.whatsappLanguage, 10) };
+      if (registration.whatsappInboxId) {
+        const [inbox] = await this.ds.query(`SELECT 1 FROM inboxes WHERE id = $1 AND tenant_id = $2 AND channel = 'whatsapp'`, [registration.whatsappInboxId, tenant.id]);
+        if (!inbox) throw new BadRequestException('El canal de WhatsApp del registro no es de esta cuenta');
+      }
+      if (registration.whatsappTemplateName && !registration.whatsappInboxId) throw new BadRequestException('Elige el canal de WhatsApp del registro');
+      if (registration.whatsappInboxId || registration.whatsappTemplateName) cfg.registration = registration;
+    }
     if (cfg.whatsappInboxId) {
       const [inbox] = await this.ds.query(`SELECT 1 FROM inboxes WHERE id = $1 AND tenant_id = $2 AND channel = 'whatsapp'`, [cfg.whatsappInboxId, tenant.id]);
       if (!inbox) throw new BadRequestException('El canal de WhatsApp no es de esta cuenta');
@@ -112,11 +123,46 @@ export class OrgPortalService {
     if (channel !== 'email' && (!cfg.whatsappInboxId || !cfg.whatsappTemplateName)) {
       throw new BadRequestException('Para verificar por WhatsApp elige el canal y la plantilla de Meta con el código');
     }
+    // Plataforma de encuestadores: dominio y plantillas de WhatsApp por proceso.
+    if (raw.platformUrl !== undefined) cfg.platformUrl = this.parsePlatformUrl(raw.platformUrl);
+    else if (tenant.orgPortalConfig?.platformUrl) cfg.platformUrl = tenant.orgPortalConfig.platformUrl;
+    const wa = raw.whatsapp && typeof raw.whatsapp === 'object' ? (raw.whatsapp as Record<string, any>) : null;
+    if (wa) {
+      const inboxId = str(wa.inboxId, 36);
+      if (inboxId) {
+        const [inbox] = await this.ds.query(`SELECT 1 FROM inboxes WHERE id = $1 AND tenant_id = $2 AND channel = 'whatsapp'`, [inboxId, tenant.id]);
+        if (!inbox) throw new BadRequestException('El canal de WhatsApp de la plataforma no es de esta cuenta');
+      }
+      const templates: Record<string, { name: string; language: string }> = {};
+      for (const key of PORTAL_TEMPLATE_KEYS) {
+        const t = wa.templates?.[key];
+        const name = str(t?.name, 120);
+        if (name) templates[key] = { name, language: str(t?.language, 10) ?? 'es' };
+      }
+      if (Object.keys(templates).length && !inboxId) throw new BadRequestException('Elige el canal de WhatsApp de la plataforma');
+      if (inboxId) cfg.whatsapp = { inboxId, templates };
+    } else if (tenant.orgPortalConfig?.whatsapp) cfg.whatsapp = tenant.orgPortalConfig.whatsapp;
     await this.tenants.update({ id: tenant.id }, { orgPortalConfig: cfg });
     return { ...cfg, slug: tenant.slug };
   }
 
   // ── Internos ──
+
+  /** Origen https (http solo para localhost), sin ruta ni barra final. Vacío lo quita. */
+  private parsePlatformUrl(raw: unknown): string | undefined {
+    const v = typeof raw === 'string' ? raw.trim() : '';
+    if (!v) return undefined;
+    let url: URL;
+    try {
+      url = new URL(/^https?:\/\//i.test(v) ? v : `https://${v}`);
+    } catch {
+      throw new BadRequestException('El dominio de la plataforma no es válido');
+    }
+    const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) throw new BadRequestException('El dominio de la plataforma debe usar https');
+    if (url.username || url.password) throw new BadRequestException('El dominio de la plataforma no es válido');
+    return url.origin;
+  }
 
   private channels(cfg: OrgPortalConfig): OtpChannel[] {
     const v = cfg.verificationChannel ?? 'email';

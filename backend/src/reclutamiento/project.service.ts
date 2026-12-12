@@ -1,5 +1,5 @@
 import { GoogleSheetsService, parseSheetId } from '../google-sheets/google-sheets.service';
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { Tenant } from '../tenants/tenant.entity';
@@ -10,6 +10,8 @@ import { SETTLEMENT_CONFIGS } from '../survey-sync/survey-project.mapper';
 import { RecruitmentProject } from './entities/recruitment-project.entity';
 import { storeLandingImage, landingImageFolder } from './landing-images';
 import { DEFAULT_LANDING, FaqItem, LandingConfig, landingImageUrls, mergeLanding, parseFaq, parseLanding } from './landing';
+import { EMPTY_PORTAL, parsePortal, type PortalInfo } from './portal';
+import { ensureProfileFields } from './portal-application';
 
 /** Lo que llega al guardar. Los campos ausentes no se tocan (salvo nombre y descripción). */
 export class ProjectSettingsInput {
@@ -36,9 +38,12 @@ export class ProjectSettingsInput {
   sheetIndex?: unknown;
   whatsappCountry?: unknown;
   whatsappNumber?: unknown;
+  portal?: unknown;
 }
 
 export interface ProjectSettings {
+  /** Ficha pública del estudio (portal). */
+  portal: PortalInfo;
   name: string;
   description: string;
   surveyId: number | null;
@@ -103,6 +108,7 @@ export class ProjectService {
     const syncing = p && this.surveySync ? !!(await this.surveySync.projects.syncedOrgFor(p)) : false;
     const organizationFlag = organization?.isOrganization === true && organization.features?.surveySync === true;
     return {
+      portal: { ...EMPTY_PORTAL, ...(p?.portal ?? {}) },
       name: p?.name ?? '',
       description: p?.description ?? '',
       surveyId: p?.surveyId ?? null,
@@ -170,6 +176,7 @@ export class ProjectService {
     // El id de Survey solo se escribe a mano si la organización no sincroniza, y solo si viene en la entrada.
     if (!syncing && has(input, 'surveyId')) changes.surveyId = this.parseSurveyId(input.surveyId);
     if (organizationId !== undefined) changes.organizationTenantId = organizationId;
+    if (has(input, 'portal')) changes.portal = parsePortal(input.portal);
     await this.readSurveyFields(input, project, orgId, changes);
 
     // Si cambió la organización y no se eligió cliente, el cliente anterior (de otra organización) se quita.
@@ -185,6 +192,13 @@ export class ProjectService {
     }
     Object.assign(project, changes);
     await this.repo.save(project);
+    // Cuenta conectada a una organización Research: lleva los campos del perfil del encuestador.
+    // Si falla no se bloquea el guardado: los campos también se crean al arrancar y en la tarea diaria.
+    if (organizationId) {
+      await Promise.resolve()
+        .then(() => ensureProfileFields(this.repo, tenantId))
+        .catch((err) => new Logger(ProjectService.name).warn(`Campos del perfil del encuestador en ${tenantId}: ${(err as Error)?.message || err}`));
+    }
     return this.get(tenantId);
   }
 

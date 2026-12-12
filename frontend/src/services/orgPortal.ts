@@ -25,7 +25,15 @@ export interface OrgPortalConfig {
   whatsappInboxId?: string;
   whatsappTemplateName?: string;
   whatsappLanguage?: string;
+  /** Registro de encuestadores: plantilla de WhatsApp con el código para quien ya trabajó con la organización. */
+  registration?: { whatsappInboxId?: string; whatsappTemplateName?: string; whatsappLanguage?: string };
+  /** Dominio de la plataforma de encuestadores (los enlaces de contraseña apuntan ahí). */
+  platformUrl?: string;
+  /** Canal de WhatsApp y plantilla de cada proceso de la plataforma. */
+  whatsapp?: { inboxId?: string; templates?: Partial<Record<PortalTemplateKey, { name: string; language: string }>> };
 }
+
+export type PortalTemplateKey = "verificationCode" | "loginCode" | "accountConfirmation" | "passwordReset" | "accountActivated" | "profileUpdated";
 
 export const portalError = (e: any, fallback: string) => {
   const msg = e?.response?.data?.message;
