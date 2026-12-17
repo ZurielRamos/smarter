@@ -14,6 +14,8 @@ interface Inbox {
   channelName: string | null;
   phoneNumberId: string | null;
   wabaId: string | null;
+  /** Cuenta de mensajes de Meta con la que se envía (y se factura). Vacío: Meta la elige según el token. */
+  messagingAccountId?: string | null;
   pageId: string | null;
   accessToken: string | null;
   metadata: Record<string, any> | null;
@@ -24,6 +26,9 @@ interface Inbox {
  * Reusable inbox settings content — renders without its own page header.
  * Can be used inside InboxSettings page or embedded in Canales panel.
  */
+/** Evento para que la lista de canales se recargue (p. ej. al conectar una bandeja de email). */
+export const INBOXES_CHANGED = "smarter:inboxes-changed";
+
 export function InboxSettingsContent({ inboxId, onDeleted }: { inboxId: string; onDeleted?: () => void }) {
   const { slug } = useParams();
   const navigate = useNavigate();
@@ -220,11 +225,20 @@ export function InboxSettingsContent({ inboxId, onDeleted }: { inboxId: string; 
       setTimeout(() => setMailgunSaved(false), 2000);
       const domain = mailgunForm.fromEmail.split("@")[1];
       setMailgunDomain(domain);
+      await refreshInboxStatus();
       const { data: dns } = await api.get(`/email-config/inbox/${inbox.id}/dns-records`);
       if (dns?.records) setMailgunDnsRecords(dns.records);
     } catch {} finally { setMailgunSaving(false); }
   };
 
+  const refreshInboxStatus = async () => {
+    if (!inbox) return;
+    try {
+      const { data } = await api.get(`/chats/inboxes/${inbox.id}`);
+      setInbox(data);
+    } catch {}
+    window.dispatchEvent(new Event(INBOXES_CHANGED));
+  };
   const handleVerifyDomain = async () => {
     if (!inbox) return;
     setMailgunVerifying(true);
@@ -232,6 +246,8 @@ export function InboxSettingsContent({ inboxId, onDeleted }: { inboxId: string; 
     try {
       const { data } = await api.post(`/email-config/inbox/${inbox.id}/verify`);
       setMailgunVerifyResult(data);
+      // Con el dominio verificado la bandeja queda conectada: se refrescan su estado y la lista de canales.
+      await refreshInboxStatus();
       const { data: dns } = await api.get(`/email-config/inbox/${inbox.id}/dns-records`);
       if (dns?.records) setMailgunDnsRecords(dns.records);
     } catch {
@@ -537,6 +553,7 @@ export function InboxSettingsContent({ inboxId, onDeleted }: { inboxId: string; 
                   {inbox.wabaId && <div className="flex justify-between"><span className="text-muted-foreground">WABA ID</span><span className="font-mono text-foreground">{inbox.wabaId}</span></div>}
                   {inbox.pageId && <div className="flex justify-between"><span className="text-muted-foreground">Page ID</span><span className="font-mono text-foreground">{inbox.pageId}</span></div>}
                 </div>
+                {inbox.channel === "whatsapp" && <MessagingAccountField inbox={inbox} onSaved={setInbox} />}
                 <button
                   onClick={async () => {
                     try {
@@ -638,6 +655,60 @@ export function InboxSettingsContent({ inboxId, onDeleted }: { inboxId: string; 
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Cuenta de mensajes de Meta del canal. Hace falta cuando el token llega a más de una cuenta de mensajes del número,
+ * o cuando Meta elige una sobre la que el token no tiene permiso (error #10 «Viewer cannot access the provided Paid
+ * Message Account»). Suele ser el mismo id de la cuenta de WhatsApp (WABA).
+ */
+function MessagingAccountField({ inbox, onSaved }: { inbox: Inbox; onSaved: (i: Inbox) => void }) {
+  const [value, setValue] = useState(inbox.messagingAccountId ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const current = inbox.messagingAccountId ?? "";
+  const clean = value.trim();
+  const save = async (next: string) => {
+    if (next && !/^\d{5,25}$/.test(next)) return setError("Debe ser un id numérico de Meta");
+    setSaving(true);
+    setError("");
+    try {
+      const { data } = await api.put<Inbox>(`/chats/inboxes/${inbox.id}`, { messagingAccountId: next || null });
+      onSaved(data);
+      setValue(data.messagingAccountId ?? "");
+    } catch {
+      setError("No se pudo guardar");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="mt-3 pt-3 border-t border-border space-y-1.5">
+      <label htmlFor={`ma-${inbox.id}`} className="block text-xs font-medium text-foreground">Cuenta de mensajes (Meta)</label>
+      <div className="flex gap-2">
+        <input
+          id={`ma-${inbox.id}`}
+          className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-xs"
+          inputMode="numeric"
+          placeholder="Vacío: Meta la elige según el token"
+          value={value}
+          onChange={(e) => { setValue(e.target.value.replace(/\D/g, "")); setError(""); }}
+        />
+        {inbox.wabaId && !clean && (
+          <button type="button" className="rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted" onClick={() => setValue(inbox.wabaId!)}>
+            Usar WABA ID
+          </button>
+        )}
+        <button type="button" disabled={saving || clean === current} className="rounded-lg bg-brand-700 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50" onClick={() => save(clean)}>
+          {saving ? "Guardando…" : "Guardar"}
+        </button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Con qué cuenta envía y factura Meta los mensajes. Indícala si los envíos fallan con «Viewer cannot access the provided Paid Message Account»; normalmente es el WABA ID.
+      </p>
+      {error && <p className="text-[11px] text-red-600">{error}</p>}
     </div>
   );
 }

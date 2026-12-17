@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Outlet } from "react-router-dom";
+import { INBOXES_CHANGED } from "@/components/InboxSettingsContent";
 import { useAuth } from "@/context/AuthContext";
 import { Plus, Phone, MessageSquare, Mail, MessageCircle, Camera, Wifi, WifiOff } from "lucide-react";
 import { WhatsAppIcon, FormIcon, MessengerIcon } from "@/components/ChannelIcons";
@@ -36,9 +37,13 @@ export function Canales() {
 
   useEffect(() => {
     if (!tenantId) return;
-    api.get<Inbox[]>("/chats/inboxes", { params: { tenantId } })
-      .then(({ data }) => setInboxes(data))
-      .catch(() => {});
+    const load = () =>
+      api.get<Inbox[]>("/chats/inboxes", { params: { tenantId } })
+        .then(({ data }) => setInboxes(data))
+        .catch(() => {});
+    load();
+    window.addEventListener(INBOXES_CHANGED, load);
+    return () => window.removeEventListener(INBOXES_CHANGED, load);
   }, [tenantId, inboxId]);
 
   return (

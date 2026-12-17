@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { promises as dns } from 'dns';
@@ -6,12 +6,41 @@ import { EmailDomainConfig, DomainStatus } from './email-domain.entity';
 import { MailgunService } from './mailgun.service';
 
 @Injectable()
-export class EmailDomainService {
+export class EmailDomainService implements OnModuleInit {
+  private readonly logger = new Logger(EmailDomainService.name);
   constructor(
     @InjectRepository(EmailDomainConfig)
     private readonly repo: Repository<EmailDomainConfig>,
     private readonly mailgunService: MailgunService,
   ) {}
+
+  /** Bandejas de email transaccional que ya tenían el dominio verificado pero quedaron como desconectadas. */
+  async onModuleInit() {
+    try {
+      const rows = await this.repo.query(
+        `UPDATE inboxes i SET status = 'connected', channel_name = coalesce(i.channel_name, d.from_email)
+           FROM email_domain_configs d
+          WHERE d.inbox_id = i.id AND i.channel = 'email_transaccional' AND d.domain_status = 'verified' AND d.is_active AND i.status <> 'connected'
+         RETURNING i.id`,
+      );
+      const n = Array.isArray(rows?.[0]) ? rows[0].length : Array.isArray(rows) ? rows.length : 0;
+      if (n) this.logger.log(`${n} bandeja(s) de email transaccional activadas: su dominio ya estaba verificado`);
+    } catch (err) {
+      this.logger.warn(`No se pudo sincronizar el estado de las bandejas de email: ${(err as Error)?.message || err}`);
+    }
+  }
+
+  /**
+   * La bandeja queda conectada solo con el dominio verificado (y activo); si no, desconectada. El remitente se muestra
+   * como nombre del canal.
+   */
+  private async syncInboxStatus(config: EmailDomainConfig) {
+    const connected = config.domainStatus === DomainStatus.VERIFIED && config.isActive !== false;
+    await this.repo.query(
+      `UPDATE inboxes SET status = $2, channel_name = $3 WHERE id = $1 AND channel = 'email_transaccional'`,
+      [config.inboxId, connected ? 'connected' : 'disconnected', config.fromEmail],
+    );
+  }
 
   async findByTenant(tenantId: string): Promise<EmailDomainConfig[]> {
     return this.repo.find({ where: { tenantId } });
@@ -81,6 +110,7 @@ export class EmailDomainService {
     }
 
     const saved = await this.repo.save(config);
+    await this.syncInboxStatus(saved);
 
     return saved;
   }
@@ -201,6 +231,7 @@ export class EmailDomainService {
     config.domainStatus = verified ? DomainStatus.VERIFIED : DomainStatus.FAILED;
     if (verified) config.verifiedAt = new Date();
     await this.repo.save(config);
+    await this.syncInboxStatus(config);
 
     return { verified, results };
   }
@@ -255,6 +286,7 @@ export class EmailDomainService {
     config.domainStatus = allOk ? DomainStatus.VERIFIED : DomainStatus.FAILED;
     if (allOk) config.verifiedAt = new Date();
     await this.repo.save(config);
+    await this.syncInboxStatus(config);
 
     return { verified: allOk, results };
   }

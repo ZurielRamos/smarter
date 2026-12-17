@@ -93,6 +93,8 @@ export class Tenant {
     platformUrl?: string;
     /** Plataforma de encuestadores: canal de WhatsApp y plantilla de cada proceso (ver PORTAL_TEMPLATE_KEYS). */
     whatsapp?: { inboxId?: string; templates?: Partial<Record<string, { name: string; language: string }>> };
+    /** Canal de correo de la plataforma (inbox «email» con SMTP o «email_transaccional» con dominio). Vacío: el correo de Smarter. */
+    email?: { inboxId?: string };
   } | null;
 
   /**

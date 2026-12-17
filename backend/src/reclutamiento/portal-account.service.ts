@@ -7,6 +7,9 @@ import { Tenant } from '../tenants/tenant.entity';
 import { Inbox } from '../chats/inbox.entity';
 import { withMessagingAccount } from '../chats/whatsapp-messaging-account.util';
 import { MailService } from '../mail/mail.service';
+import { EmailDomainService } from '../providers/email-domain.service';
+import { MailgunService } from '../providers/mailgun.service';
+import * as nodemailer from 'nodemailer';
 import { CursosOtpService } from '../cursos/cursos-otp.service';
 import { phoneKey } from '../contact-network/contact-network.service';
 import { PortalAccountToken, PortalCredential, PortalTokenPurpose } from './entities/portal-account.entity';
@@ -92,6 +95,8 @@ export class PortalAccountService {
     @InjectRepository(Inbox) private readonly inboxes: Repository<Inbox>,
     private readonly mail: MailService,
     private readonly otp: CursosOtpService,
+    private readonly emailDomains: EmailDomainService,
+    private readonly mailgun: MailgunService,
   ) {}
 
   // ── Registro ──
@@ -279,7 +284,7 @@ export class PortalAccountService {
     const mail = emailFor(key, vars);
     if (mail && person.email) {
       try {
-        await this.mail.sendRaw({ to: person.email, ...mail });
+        await this.sendEmail(org, person.email, mail);
         sentTo.email = maskEmail(person.email);
       } catch (err) {
         this.logger.warn(`Correo ${key} a ${person.id}: ${(err as Error)?.message || err}`);
@@ -296,6 +301,64 @@ export class PortalAccountService {
       }
     }
     return sentTo;
+  }
+
+  /**
+   * Correo por el canal elegido en «Comunicación»: un inbox «email_transaccional» (Mailgun, dominio verificado) o
+   * «email» (su SMTP). Sin canal elegido, el correo de Smarter.
+   */
+  private async sendEmail(org: Tenant, to: string, mail: { subject: string; html: string; text: string }) {
+    const inboxId = org.orgPortalConfig?.email?.inboxId;
+    if (!inboxId) return this.mail.sendRaw({ to, ...mail });
+    const inbox = await this.inboxes.findOne({ where: { id: inboxId } });
+    if (!inbox || inbox.tenantId !== org.id) throw new Error('El canal de correo de la plataforma no existe');
+    if (inbox.channel === 'email_transaccional') {
+      const cfg = await this.emailDomains.findByInbox(inbox.id);
+      if (!cfg || cfg.domainStatus !== 'verified') throw new Error('El dominio del canal de correo no está verificado');
+      await this.mailgun.sendEmail({ domain: cfg.domain, from: `"${cfg.fromName}" <${cfg.fromEmail}>`, to, subject: mail.subject, html: mail.html, text: mail.text, tags: ['portal'], tracking: false });
+      return;
+    }
+    const smtp = (inbox.metadata as any)?.smtp;
+    if (inbox.channel !== 'email' || !smtp?.host || !smtp?.user || !smtp?.pass) throw new Error('El canal de correo no tiene SMTP configurado');
+    const transport = nodemailer.createTransport({ host: smtp.host, port: smtp.port || 465, secure: smtp.secure ?? true, auth: { user: smtp.user, pass: smtp.pass } });
+    await transport.sendMail({ from: `"${smtp.fromName || org.name}" <${smtp.fromEmail || smtp.user}>`, to, subject: mail.subject, html: mail.html, text: mail.text });
+  }
+
+  /**
+   * Envía el mensaje de un proceso con datos de ejemplo, para probar el canal y la plantilla. Devuelve el resultado
+   * de cada canal (los procesos de código no tienen correo).
+   */
+  async sendTest(org: Tenant, key: PortalTemplateKey, to: { email?: string; phone?: string }) {
+    const base = this.platformUrl(org) ?? 'https://ejemplo.com';
+    const vars: MessageVars = { name: 'Prueba', organization: org.name, code: '482913', token: 'prueba', url: PORTAL_TEMPLATE_KIND[key] === 'link' ? `${base}/portal/contrasena?token=prueba` : base };
+    const result: { email?: string; whatsapp?: string } = {};
+    const mail = emailFor(key, vars);
+    if (to.email) {
+      if (!mail) result.email = 'Este proceso no envía correo';
+      else {
+        try {
+          await this.sendEmail(org, to.email, { ...mail, subject: `[Prueba] ${mail.subject}` });
+          result.email = 'ok';
+        } catch (err) {
+          result.email = (err as Error)?.message || String(err);
+        }
+      }
+    }
+    if (to.phone) {
+      const tpl = this.template(org, key);
+      const phone = phoneKey(to.phone, null);
+      if (!tpl) result.whatsapp = 'Elige una plantilla para este proceso';
+      else if (!phone) result.whatsapp = 'Número no válido';
+      else {
+        try {
+          await this.sendWhatsApp(org, tpl, phone, PORTAL_TEMPLATE_KIND[key], vars);
+          result.whatsapp = 'ok';
+        } catch (err) {
+          result.whatsapp = (err as Error)?.message || String(err);
+        }
+      }
+    }
+    return result;
   }
 
   private async sendWhatsApp(org: Tenant, tpl: { inboxId: string; name: string; language: string }, phone: string, kind: 'code' | 'link' | 'notice', vars: MessageVars) {
@@ -316,7 +379,7 @@ export class PortalAccountService {
       signal: AbortSignal.timeout(15_000),
     });
     const result: any = await res.json().catch(() => null);
-    if (!res.ok || !result?.messages?.[0]?.id) throw new Error(result?.error?.message || `Meta respondió ${res.status}`);
+    if (!res.ok || !result?.messages?.[0]?.id) throw new Error(metaError(result?.error, res.status));
   }
 
   /** Plantillas aprobadas del canal (con su estructura), en caché unos minutos. */
@@ -334,6 +397,18 @@ export class PortalAccountService {
     this.templateCache.set(inbox.id, { at: Date.now(), list });
     return list;
   }
+}
+
+/** Mensaje de error de Meta, con la causa en español para los casos de configuración más comunes. */
+export function metaError(err: { message?: string; code?: number } | undefined, status: number) {
+  const msg = err?.message || `Meta respondió ${status}`;
+  const account = /Paid Message Account (\d+)/i.exec(msg)?.[1];
+  if (err?.code === 10 && account) {
+    return `El token del canal no tiene permiso para enviar con la cuenta de mensajes ${account}. En Meta Business, dale control total sobre esa cuenta al usuario de sistema del token. (${msg})`;
+  }
+  if (err?.code === 132001) return `La plantilla no existe en ese idioma o no está aprobada. (${msg})`;
+  if (err?.code === 131030) return `El número de destino no está permitido (modo de prueba de Meta). (${msg})`;
+  return msg;
 }
 
 export function hashToken(token: string) {

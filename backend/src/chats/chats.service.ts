@@ -1297,6 +1297,9 @@ export class ChatsService {
     }
 
     inbox.accessToken = accessToken;
+    // Cuenta de mensajes con la que se envía: la de la WABA conectada. Sin ella Meta la elige según el token y puede
+    // tomar una a la que el token no llega (#10 «Viewer cannot access the provided Paid Message Account»).
+    if (wabaId && (inbox.wabaId !== wabaId || !inbox.messagingAccountId)) inbox.messagingAccountId = wabaId;
     inbox.wabaId = wabaId;
     inbox.phoneNumberId = phoneNumberId;
     inbox.channelName = phoneDisplay;

@@ -44,6 +44,8 @@ import { User } from '../users/user.entity';
 import { CustomField } from '../records/custom-field.entity';
 import { CursosModule } from '../cursos/cursos.module';
 import { MailModule } from '../mail/mail.module';
+import { ProvidersModule } from '../providers/providers.module';
+import { PortalMessagesController } from './portal-messages.controller';
 import { Inbox } from '../chats/inbox.entity';
 import { PortalAccountService } from './portal-account.service';
 import { PortalAccountToken, PortalCredential } from './entities/portal-account.entity';
@@ -58,8 +60,8 @@ import { PortalApiService } from './portal-api.service';
  * Tenant se registra aquí porque lo necesita ModuleFeatureGuard.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([RecruitmentProject, RecruitmentSegment, RecruitmentQuestionnaireColumn, Survey, Tenant, Organization, ResponseReview, ResponseReviewComment, ResponseCorrection, RecruitmentResponse, RecruitmentSmarterSync, RecruitmentSheetSync, RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseGeo, RecruitmentResponseReview, RecruitmentResponseLocation, RecruitmentQuota, RecruitmentSurveyorScore, RecruitmentSurveyorScoreHistory, RecruitmentValidationConfig, RecruitmentValidation, RecruitmentValidationEvent, User, CustomField, PortalCredential, PortalAccountToken, Inbox]), GeoModule, SurveySyncModule, ChatsModule, RecordsModule, CursosModule, MailModule],
-  controllers: [ProjectController, ReviewController, QualityController, ResponsesController, QuotasController, ScoringController, NetworkScoreController, RecruitmentDashboardController, ValidationController, PortalApiController],
+  imports: [TypeOrmModule.forFeature([RecruitmentProject, RecruitmentSegment, RecruitmentQuestionnaireColumn, Survey, Tenant, Organization, ResponseReview, ResponseReviewComment, ResponseCorrection, RecruitmentResponse, RecruitmentSmarterSync, RecruitmentSheetSync, RecruitmentQualityConfig, RecruitmentQualityCriterion, RecruitmentQualityResult, RecruitmentResponseGeo, RecruitmentResponseReview, RecruitmentResponseLocation, RecruitmentQuota, RecruitmentSurveyorScore, RecruitmentSurveyorScoreHistory, RecruitmentValidationConfig, RecruitmentValidation, RecruitmentValidationEvent, User, CustomField, PortalCredential, PortalAccountToken, Inbox]), GeoModule, SurveySyncModule, ChatsModule, RecordsModule, CursosModule, MailModule, ProvidersModule],
+  controllers: [ProjectController, ReviewController, QualityController, ResponsesController, QuotasController, ScoringController, NetworkScoreController, RecruitmentDashboardController, ValidationController, PortalApiController, PortalMessagesController],
   providers: [ProjectService, SegmentsService, QuestionnaireService, ReviewService, SheetSyncService, SheetSyncWorker, QualityService, SmarterSourceService, ResponseSourcesService, QuotasService, ScoringService, ValidationService, ValidationWorker, PortalApiService, PortalAccountService, ApiTokenGuard],
 })
 export class ReclutamientoModule {}

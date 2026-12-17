@@ -31,6 +31,8 @@ export interface OrgPortalConfig {
   platformUrl?: string;
   /** Canal de WhatsApp y plantilla de cada proceso de la plataforma. */
   whatsapp?: { inboxId?: string; templates?: Partial<Record<PortalTemplateKey, { name: string; language: string }>> };
+  /** Canal de correo de la plataforma (inbox de email o email transaccional). Vacío: el correo de Smarter. */
+  email?: { inboxId?: string };
 }
 
 export type PortalTemplateKey = "verificationCode" | "loginCode" | "accountConfirmation" | "passwordReset" | "accountActivated" | "profileUpdated";
@@ -49,5 +51,7 @@ export const orgPortalApi = {
   me: async (slug: string, token: string) => (await portalHttp.get<OrgPortalDashboard>(`/org-portal/${slug}/me`, { headers: { "x-portal-token": token } })).data,
   // Configuración (owner/admin de la organización, con sesión de Smarter)
   getConfig: async (tenantId: string) => (await api.get<OrgPortalConfig>(`/org-portal-config/${tenantId}`)).data,
+  testMessage: async (tenantId: string, body: { process: PortalTemplateKey; email?: string; phone?: string }) =>
+    (await api.post<{ email?: string; whatsapp?: string }>(`/org-portal-config/${tenantId}/messages/test`, body)).data,
   saveConfig: async (tenantId: string, cfg: Omit<OrgPortalConfig, "slug">) => (await api.put<OrgPortalConfig>(`/org-portal-config/${tenantId}`, cfg)).data,
 };

@@ -60,7 +60,9 @@ const AutomatizacionesLayout = lazy(() => import("./pages/automatizaciones/Autom
 const Automatizaciones = lazy(() => import("./pages/automatizaciones/Automatizaciones").then((m) => ({ default: m.Automatizaciones })));
 const Proyecto = lazy(() => import("./pages/reclutamiento/Proyecto").then((m) => ({ default: m.Proyecto })));
 const RedPersonas = lazy(() => import("./pages/red/RedPersonas").then((m) => ({ default: m.RedPersonas })));
-const PortalOrganizacion = lazy(() => import("./pages/red/PortalOrganizacion").then((m) => ({ default: m.PortalOrganizacion })));
+const PortalLayout = lazy(() => import("./pages/red/portal/PortalLayout").then((m) => ({ default: m.PortalLayout })));
+const PortalPlataforma = lazy(() => import("./pages/red/portal/PortalPlataforma").then((m) => ({ default: m.PortalPlataforma })));
+const PortalComunicacion = lazy(() => import("./pages/red/portal/PortalComunicacion").then((m) => ({ default: m.PortalComunicacion })));
 const EstadosRed = lazy(() => import("./pages/red/EstadosRed").then((m) => ({ default: m.EstadosRed })));
 const Segmentos = lazy(() => import("./pages/reclutamiento/Segmentos").then((m) => ({ default: m.Segmentos })));
 const Invitar = lazy(() => import("./pages/reclutamiento/Invitar").then((m) => ({ default: m.Invitar })));
@@ -246,7 +248,11 @@ function App() {
                 <Route path=":automationId" element={<AutomationEditor />} />
               </Route>
               <Route path="/:slug/red" element={<RedPersonas />} />
-              <Route path="/:slug/red/portal" element={<PortalOrganizacion />} />
+              <Route path="/:slug/red/portal" element={<PortalLayout />}>
+                <Route index element={<PortalPlataforma />} />
+                <Route path="plataforma" element={<Navigate to=".." replace />} />
+                <Route path="comunicacion" element={<PortalComunicacion />} />
+              </Route>
               <Route path="/:slug/red/estados" element={<EstadosRed />} />
               <Route path="/:slug/reclutamiento" element={<ReclutamientoLayout />}>
                 <Route index element={<Navigate to="proyecto" replace />} />

@@ -46,6 +46,7 @@ import { ConversationFlowsModule } from '../conversation-flows/conversation-flow
 import { FlowLinkController } from './flow-link.controller';
 import { FlowTimersWorker } from './flow-timers.worker';
 import { ApiFlowsController } from './api-flows.controller';
+import { ApiMirrorController } from './api-mirror.controller';
 
 @Module({
   imports: [
@@ -69,7 +70,7 @@ import { ApiFlowsController } from './api-flows.controller';
     RecordsModule,
   ],
   providers: [ChatsService, FlowTimersWorker, ChatsGateway, ChatWidgetGateway, WebhookForwarderService, ChatsSyncService, ConversationAccessService, ConversationAccessGuard],
-  controllers: [ChatsController, ChatsSyncController, ApiConversationsController, ApiMessagesController, ApiInboxesController, ApiFlowsController, ChatWidgetController, WebhookController, MailgunWebhookController, ApiEmailController, ApiWhatsappAuthController, FlowLinkController],
+  controllers: [ChatsController, ChatsSyncController, ApiConversationsController, ApiMessagesController, ApiMirrorController, ApiInboxesController, ApiFlowsController, ChatWidgetController, WebhookController, MailgunWebhookController, ApiEmailController, ApiWhatsappAuthController, FlowLinkController],
   exports: [ChatsService, ChatsGateway, ChatWidgetGateway],
 })
 export class ChatsModule {}

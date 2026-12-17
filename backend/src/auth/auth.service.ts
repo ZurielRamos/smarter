@@ -241,6 +241,17 @@ export class AuthService {
     }
   }
 
+  /**
+   * Autentica con el token de API fijo de un usuario (64 hex, sin puntos), como `ApiTokenGuard`. Lo usan
+   * integraciones de servidor a servidor (por ejemplo Research Platform) para abrir el socket. Devuelve lo
+   * mismo que `validateToken`, o null.
+   */
+  async authenticateApiToken(apiToken: string) {
+    if (!/^[0-9a-f]{64}$/i.test(apiToken)) return null;
+    const user = await this.userRepo.findOne({ where: { apiToken, isActive: true }, select: { id: true } });
+    return user ? this.validateToken({ sub: user.id }) : null;
+  }
+
   async validateToken(payload: any) {
     const user = await this.userRepo.findOne({
       where: { id: payload.sub },

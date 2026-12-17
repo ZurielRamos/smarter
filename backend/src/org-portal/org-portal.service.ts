@@ -142,6 +142,15 @@ export class OrgPortalService {
       if (Object.keys(templates).length && !inboxId) throw new BadRequestException('Elige el canal de WhatsApp de la plataforma');
       if (inboxId) cfg.whatsapp = { inboxId, templates };
     } else if (tenant.orgPortalConfig?.whatsapp) cfg.whatsapp = tenant.orgPortalConfig.whatsapp;
+    const em = raw.email && typeof raw.email === 'object' ? (raw.email as Record<string, unknown>) : null;
+    if (em) {
+      const inboxId = str(em.inboxId, 36);
+      if (inboxId) {
+        const [inbox] = await this.ds.query(`SELECT 1 FROM inboxes WHERE id = $1 AND tenant_id = $2 AND channel IN ('email', 'email_transaccional')`, [inboxId, tenant.id]);
+        if (!inbox) throw new BadRequestException('El canal de correo no es de esta cuenta');
+        cfg.email = { inboxId };
+      }
+    } else if (tenant.orgPortalConfig?.email) cfg.email = tenant.orgPortalConfig.email;
     await this.tenants.update({ id: tenant.id }, { orgPortalConfig: cfg });
     return { ...cfg, slug: tenant.slug };
   }

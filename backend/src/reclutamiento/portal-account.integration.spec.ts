@@ -31,7 +31,7 @@ suite('Cuenta de la plataforma de encuestadores (PostgreSQL)', () => {
     ORG = await ds.getRepository(Tenant).save(
       ds.getRepository(Tenant).create({ name: 'Research Central', slug: 'rc', isOrganization: true, orgPortalConfig: { platformUrl: 'https://encuestadores.example.com' } } as any) as unknown as Tenant,
     );
-    svc = new PortalAccountService(ds, ds.getRepository(PortalCredential), ds.getRepository(PortalAccountToken), ds.getRepository(Inbox), mail as any, otp as any);
+    svc = new PortalAccountService(ds, ds.getRepository(PortalCredential), ds.getRepository(PortalAccountToken), ds.getRepository(Inbox), mail as any, otp as any, {} as any, {} as any);
   });
   afterAll(async () => {
     await db?.close();

@@ -1,4 +1,5 @@
 import { emailFor, templateComponents } from './portal-messages';
+import { metaError } from './portal-account.service';
 
 const v = { name: 'Ana', organization: 'Research Control', url: 'https://x.co/portal/contrasena?token=abc', token: 'abc', code: '123456' };
 
@@ -30,5 +31,9 @@ describe('mensajes de la plataforma', () => {
     expect(m.html).not.toContain('<b>Ana</b>');
     expect(m.text).toContain(v.url);
     expect(emailFor('loginCode', v)).toBeNull();
+  });
+  it('explica el error de permisos sobre la cuenta de mensajes de Meta', () => {
+    expect(metaError({ code: 10, message: '(#10) Viewer cannot access the provided Paid Message Account 1153115034290922' }, 400)).toContain('control total');
+    expect(metaError(undefined, 500)).toBe('Meta respondió 500');
   });
 });

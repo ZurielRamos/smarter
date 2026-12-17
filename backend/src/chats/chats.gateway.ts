@@ -63,7 +63,12 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     const token = this.extractToken(client);
-    const user = token ? ((await this.authService.authenticateToken(token)) as SocketUser | null) : null;
+    // Un JWT (sesión de la web o la app) o, sin puntos, el token de API de una integración de servidor.
+    const user = !token
+      ? null
+      : ((token.includes('.')
+          ? await this.authService.authenticateToken(token)
+          : await this.authService.authenticateApiToken(token)) as SocketUser | null);
     const allowed =
       !!user &&
       !!tenantId &&
