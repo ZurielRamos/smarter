@@ -15,6 +15,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, In, Repository } from 'typeorm';
 import { ApiTokenGuard } from '../auth/api-token.guard';
@@ -49,6 +50,14 @@ const clampLimit = (raw: string | undefined, def: number, max: number) => Math.m
  */
 @Controller('v1/:slug/mirror')
 @UseGuards(ApiTokenGuard)
+// Límites propios: la importación del historial pide los mensajes de cada conversación (cientos de peticiones
+// seguidas desde un solo servidor). El límite general (100/min) es para usuarios; este es para un administrador
+// con token, y aun así acota el abuso.
+@Throttle({
+  short: { limit: 30, ttl: 1000 },
+  medium: { limit: 1500, ttl: 60_000 },
+  long: { limit: 60_000, ttl: 3_600_000 },
+})
 export class ApiMirrorController {
   constructor(
     private readonly chatsService: ChatsService,
