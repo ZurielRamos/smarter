@@ -177,6 +177,8 @@ export class ApiMirrorController {
     const rows = await this.inboxRepo.find({ where: { tenantId }, order: { name: 'ASC' } });
     return rows.map((i) => ({
       id: i.id,
+      /** Cuenta de Smarter: el socket (/ws) la pide en `tenantId` para unirse a sus eventos. */
+      tenantId: i.tenantId,
       name: i.name,
       channel: i.channel,
       status: i.status,
