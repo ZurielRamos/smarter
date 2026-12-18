@@ -51,4 +51,15 @@ describe('ApiMirrorController', () => {
     const last = await ctrl.conversations({ user: admin }, 'acme', 'inbox-1', undefined, '5');
     expect(last.nextCursor).toBeNull();
   });
+
+  it('incluye los no leídos de cada conversación', async () => {
+    const at = new Date('2026-01-01T00:00:00Z');
+    const rows = [
+      { id: 'c1', createdAt: at, updatedAt: at, inboxId: 'inbox-1', recordId: null, contactId: '57300', labelIds: [], unreadCount: 4 },
+      { id: 'c2', createdAt: at, updatedAt: at, inboxId: 'inbox-1', recordId: null, contactId: '57301', labelIds: [] },
+    ];
+    const { ctrl } = setup(rows as never);
+    const page = await ctrl.conversations({ user: admin }, 'acme', 'inbox-1', undefined, '5');
+    expect(page.data.map((c) => c.unreadCount)).toEqual([4, 0]);
+  });
 });

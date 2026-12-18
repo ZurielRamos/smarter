@@ -116,6 +116,8 @@ export class ApiMirrorController {
         status: c.status,
         labelIds: c.labelIds ?? [],
         lastMessageAt: c.lastMessageAt,
+        /** Mensajes del contacto que nadie del equipo ha leído todavía. */
+        unreadCount: c.unreadCount ?? 0,
         createdAt: c.createdAt,
         updatedAt: c.updatedAt,
         record: r
