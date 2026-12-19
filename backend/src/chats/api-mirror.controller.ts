@@ -330,6 +330,81 @@ export class ApiMirrorController {
     return this.chatsService.reactToMessage(id, messageId, typeof body?.emoji === 'string' ? body.emoji : '');
   }
 
+  // ---------- plantillas ----------
+
+  /**
+   * Plantillas aprobadas de la bandeja (las de su WABA en Meta), con sus componentes. Mismo formato que la Graph
+   * API, para que el Research Platform las normalice igual que las de sus líneas directas.
+   */
+  @Get('inboxes/:inboxId/templates')
+  async templates(@Req() req: any, @Param('slug') slug: string, @Param('inboxId', ParseUUIDPipe) inboxId: string) {
+    const tenantId = await this.adminTenant(req.user, slug);
+    const inbox = await this.inboxOf(tenantId, inboxId);
+    if (inbox.channel !== 'whatsapp' || !inbox.accessToken || !inbox.wabaId) {
+      throw new BadRequestException('La bandeja no es de WhatsApp o no tiene cuenta de mensajería');
+    }
+    const url = `https://graph.facebook.com/v21.0/${inbox.wabaId}/message_templates?fields=name,language,status,category,components&limit=100`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${inbox.accessToken}` } }).catch(() => null);
+    if (!res || !res.ok) throw new BadRequestException('No se pudieron leer las plantillas de Meta');
+    const data = await res.json();
+    return (data?.data ?? [])
+      .filter((t: any) => t?.status === 'APPROVED')
+      .map((t: any) => ({ id: t.id ?? t.name, name: t.name, language: t.language, status: t.status, category: t.category ?? null, components: t.components ?? [] }));
+  }
+
+  /**
+   * Sube el archivo de la cabecera de una plantilla a la Media API de Meta de la bandeja y devuelve su `id`. El
+   * Research Platform lo pone en el componente de cabecera al enviar la plantilla.
+   */
+  @Post('inboxes/:inboxId/template-media')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }))
+  async templateMedia(
+    @Req() req: any,
+    @Param('slug') slug: string,
+    @Param('inboxId', ParseUUIDPipe) inboxId: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    const tenantId = await this.adminTenant(req.user, slug);
+    const inbox = await this.inboxOf(tenantId, inboxId);
+    if (!file) throw new BadRequestException('Adjunta el archivo en el campo "file"');
+    if (inbox.channel !== 'whatsapp' || !inbox.accessToken || !inbox.phoneNumberId) {
+      throw new BadRequestException('La bandeja no es de WhatsApp o no está conectada');
+    }
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('file', new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
+    const res = await fetch(`https://graph.facebook.com/v21.0/${inbox.phoneNumberId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inbox.accessToken}` },
+      body: form,
+    }).catch(() => null);
+    const out = res ? await res.json().catch(() => null) : null;
+    if (!res || !res.ok || !out?.id) throw new BadRequestException('No se pudo subir el archivo a Meta');
+    // El Research Platform guarda esto como `id` del media en el componente de cabecera.
+    return { id: out.id };
+  }
+
+  /**
+   * Envía una plantilla por la bandeja. `components` ya viene armado por el Research Platform (cabecera con media
+   * o variables, cuerpo con parámetros, botones). Reutiliza el envío de ChatsService, que persiste el mensaje.
+   */
+  @Post('conversations/:id/template')
+  async sendTemplate(
+    @Req() req: any,
+    @Param('slug') slug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { templateName?: string; language?: string; components?: any[]; clientMessageId?: string },
+  ) {
+    const tenantId = await this.adminTenant(req.user, slug);
+    await this.conversationOf(tenantId, id);
+    const name = typeof body?.templateName === 'string' ? body.templateName.trim() : '';
+    const language = typeof body?.language === 'string' ? body.language.trim() : '';
+    if (!name || !language) throw new BadRequestException('Falta el nombre o el idioma de la plantilla');
+    const components = Array.isArray(body?.components) ? body.components : [];
+    const message = await this.chatsService.sendTemplateMessage(id, name, language, components, req.user.id);
+    return (await this.messageViews([await this.withSender(message)]))[0];
+  }
+
   private async withSender(m: Message): Promise<Message> {
     if (m.sender || !m.senderId) return m;
     return (await this.messageRepo.findOne({ where: { id: m.id }, relations: { sender: true } })) ?? m;
