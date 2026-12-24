@@ -7021,6 +7021,35 @@ export class ChatsService {
   }
 
   /**
+   * Chat de un número de WhatsApp en una bandeja, para escribirle por primera vez (p. ej. el Research Platform
+   * enviando una plantilla de validación a un número que nunca ha escrito). Si ya hay conversación con ese número
+   * en la bandeja, la devuelve; si no, busca o crea el contacto por teléfono y abre la conversación.
+   */
+  async openWhatsappConversationByPhone(
+    inboxId: string,
+    phone: string,
+    contactName?: string,
+  ): Promise<Conversation> {
+    const inbox = await this.inboxRepo.findOne({ where: { id: inboxId } });
+    if (!inbox) throw new NotFoundException('Canal no encontrado');
+    if (inbox.channel !== 'whatsapp')
+      throw new BadRequestException('La bandeja no es de WhatsApp');
+    const digits = phone.replace(/\D/g, '');
+    const existing = await this.conversationRepo.findOne({
+      where: { inboxId, contactId: digits },
+      relations: { inbox: true, record: true },
+    });
+    if (existing) return existing;
+    const record = await this.findOrCreateRecordByPhone(
+      digits,
+      inbox.tenantId,
+      contactName || undefined,
+      inboxId,
+    );
+    return this.findOrCreateConversationForRecord(inboxId, record.id);
+  }
+
+  /**
    * Busca o crea una conversación para un contacto (record) en una bandeja (canal)
    * concreta. Se usa desde la ficha del contacto para abrir/crear la conversación
    * al elegir un canal disponible. Si ya existe una conversación para ese

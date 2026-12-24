@@ -330,6 +330,25 @@ export class ApiMirrorController {
     return this.chatsService.reactToMessage(id, messageId, typeof body?.emoji === 'string' ? body.emoji : '');
   }
 
+  /**
+   * Abre (o encuentra) el chat de un número en la bandeja, para que el Research Platform le escriba por primera vez
+   * (una plantilla). Devuelve la conversación con el mismo formato que `GET conversations/:id`.
+   */
+  @Post('inboxes/:inboxId/conversations')
+  async openConversation(
+    @Req() req: any,
+    @Param('slug') slug: string,
+    @Param('inboxId', ParseUUIDPipe) inboxId: string,
+    @Body() body: { phone?: string; name?: string },
+  ) {
+    const tenantId = await this.adminTenant(req.user, slug);
+    await this.inboxOf(tenantId, inboxId);
+    const phone = typeof body?.phone === 'string' ? body.phone.replace(/\D/g, '') : '';
+    if (!/^\d{8,15}$/.test(phone)) throw new BadRequestException('Número no válido');
+    const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 120) : undefined;
+    const conv = await this.chatsService.openWhatsappConversationByPhone(inboxId, phone, name);
+    return (await this.conversationViews([conv], tenantId))[0];
+  }
   // ---------- plantillas ----------
 
   /**
