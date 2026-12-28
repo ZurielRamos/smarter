@@ -301,6 +301,8 @@ export class EtlService {
     headers?: string[];
     defaultStatus?: string;
     createdBy?: string;
+    /** true cuando quien llama ejecuta el job en línea: no se encola en BullMQ. */
+    skipQueue?: boolean;
   }): Promise<ImportJob> {
     const meta = this.fileStore.getMeta(params.fileId);
     if (!meta) throw new BadRequestException('Archivo no encontrado. Puede haber expirado.');
@@ -337,10 +339,12 @@ export class EtlService {
 
     const savedJob = await this.jobRepo.save(job);
 
-    await this.etlQueue.add('process-import', {
-      jobId: savedJob.id,
-      fileId: params.fileId,
-    }, { attempts: 1, removeOnComplete: true, removeOnFail: false });
+    if (!params.skipQueue) {
+      await this.etlQueue.add('process-import', {
+        jobId: savedJob.id,
+        fileId: params.fileId,
+      }, { attempts: 1, removeOnComplete: true, removeOnFail: false });
+    }
 
     return savedJob;
   }
@@ -387,12 +391,24 @@ export class EtlService {
       return;
     }
 
+    // Reclamo atómico: la lectura de arriba no es segura si dos workers/instancias
+    // reciben el mismo job a la vez (ambos verían 'pending'). El UPDATE condicional
+    // sólo lo gana uno; el otro afecta 0 filas y se descarta.
+    const claim = await this.jobRepo
+      .createQueryBuilder()
+      .update(ImportJob)
+      .set({ status: 'transforming', currentPhase: 'transforming', progress: 5, startedAt: new Date() })
+      .where('id = :id AND status = :pending', { id: jobId, pending: job.status })
+      .execute();
+    if (!claim.affected) {
+      console.warn(`[ETL] Job ${jobId} fue tomado por otra ejecución. Se omite (idempotencia).`);
+      return;
+    }
     const startTime = Date.now();
     job.startedAt = new Date();
     job.status = 'transforming';
     job.currentPhase = 'transforming';
     job.progress = 5;
-    await this.jobRepo.save(job);
 
     try {
       const meta = this.fileStore.getMeta(fileId)!;
@@ -556,7 +572,9 @@ export class EtlService {
     headers?: string[];
     defaultStatus?: string;
   }): Promise<ImportJob> {
-    const job = await this.createImportJob(params);
+    // skipQueue: si además se encolara, el worker de BullMQ y esta ejecución en
+    // línea correrían el mismo job a la vez y cargarían el archivo dos veces.
+    const job = await this.createImportJob({ ...params, skipQueue: true });
     await this.executeJob(job.id, params.fileId);
     return this.jobRepo.findOneByOrFail({ id: job.id });
   }
