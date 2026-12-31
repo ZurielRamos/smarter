@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsArray, ValidateNested, MaxLength } from 'class-validator';
+import { IsString, IsOptional, IsBoolean, IsArray, ValidateNested, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
 import { TranslationDto } from './create-template.dto';
 
@@ -13,6 +13,9 @@ export class UpdateTemplateDto {
   @MaxLength(10)
   defaultLanguage?: string;
 
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
   // WhatsApp-specific
   @IsOptional()
   @IsString()

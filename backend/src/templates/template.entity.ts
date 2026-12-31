@@ -35,6 +35,8 @@ export class Template {
   @Column({ name: 'default_language', type: 'varchar', length: 10, default: 'es' })
   defaultLanguage: string;
 
+  @Column({ name: 'is_active', type: 'boolean', default: true })
+  isActive: boolean;
   // === WhatsApp-specific fields ===
   @Column({ name: 'whatsapp_template_name', type: 'varchar', nullable: true })
   whatsappTemplateName: string | null;

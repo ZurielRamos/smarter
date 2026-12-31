@@ -63,6 +63,7 @@ export class TemplatesService {
     const template = await this.findOne(id);
 
     if (dto.name !== undefined) template.name = dto.name;
+    if (dto.isActive !== undefined) template.isActive = dto.isActive;
     if (dto.defaultLanguage !== undefined) template.defaultLanguage = dto.defaultLanguage;
     if (dto.whatsappTemplateName !== undefined) template.whatsappTemplateName = dto.whatsappTemplateName;
     if (dto.whatsappMetaId !== undefined) template.whatsappMetaId = dto.whatsappMetaId;
